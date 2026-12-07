@@ -1,0 +1,6 @@
+{
+  "name": "Blob Evolution",
+  "description": "An addictive 3D physics-based arcade and puzzle game where you absorb objects, evolve unique abilities, craft powerful combinations, and conquer puzzle worlds.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
