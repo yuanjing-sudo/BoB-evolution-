@@ -276,10 +276,20 @@ export const HUD: React.FC<HUDProps> = ({
               </button>
 
               <button
-                onPointerDown={() => onTouchJump(true)}
-                onPointerUp={() => onTouchJump(false)}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  onTouchJump(true);
+                }}
+                onPointerUp={(e) => {
+                  onTouchJump(false);
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                }}
                 onPointerCancel={() => onTouchJump(false)}
-                className="flex h-20 w-20 flex-col items-center justify-center rounded-full border-2 border-emerald-400 bg-emerald-600 text-sm font-black text-white shadow-xl active:scale-95"
+                onLostPointerCapture={() => onTouchJump(false)}
+                className="flex h-20 w-20 touch-none select-none flex-col items-center justify-center rounded-full border-2 border-emerald-400 bg-emerald-600 text-sm font-black text-white shadow-xl active:scale-95"
               >
                 <ArrowUp className="h-6 w-6" />
                 <span>JUMP</span>
