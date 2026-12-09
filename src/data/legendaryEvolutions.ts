@@ -3,7 +3,7 @@
  */
 
 import { PhysicsModifiers, LegendaryId, TriFusionId, EvolutionId } from '../types/game';
-import { BASE_PHYSICS } from './evolutions';
+import { BASE_PHYSICS } from './basePhysics';
 
 export interface LegendaryEvolutionDef {
   id: LegendaryId;
