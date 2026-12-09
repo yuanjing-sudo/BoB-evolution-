@@ -22,8 +22,8 @@ import { BossFightController, BossHudStatus } from './BossFightController';
 import { LevelEditor, EditorTool } from './LevelEditor';
 import { detectSoftwareWebGL, scheduleNextTick, disposeObject3D } from './RendererHelpers';
 import { materialLibrary } from './MaterialLibrary';
-import { getAbilityMeta, findCombination } from '../data/evolutions';
-import { findLegendaryFromUnlocked, findTriFusionFromUnlocked } from '../data/legendaryEvolutions';
+import { getAbilityMeta, COMBINATIONS } from '../data/evolutions';
+import { LEGENDARY_EVOLUTIONS, TRI_FUSIONS } from '../data/legendaryEvolutions';
 import { BOSSES, buildBossArenaLevel } from '../data/bosses';
 import { GhostRecorder } from '../gameplay/GhostRecorder';
 import { EndlessRunnerMode, EndlessSegment } from '../gameplay/EndlessRunnerMode';
@@ -669,57 +669,50 @@ export class GameEngine {
     if (!nearest) return;
 
     const entry = this.absorbableMeshes.get(nearest.id);
-    if (!entry) return;
+    if (!entry || entry.collected) return;
     entry.collected = true;
     entry.group.visible = false;
 
     soundManager.playAbsorb();
     const evoType = entry.type;
-    const isNewRaw = !this.absorbedRawTypes.includes(evoType);
-    if (isNewRaw) this.absorbedRawTypes.push(evoType);
-    if (!this.unlockedAbilities.includes(evoType)) {
-      this.unlockedAbilities.push(evoType);
-    }
+    if (!this.absorbedRawTypes.includes(evoType)) this.absorbedRawTypes.push(evoType);
+    if (!this.unlockedAbilities.includes(evoType)) this.unlockedAbilities.push(evoType);
 
+    // Recipes are evaluated from the raw ingredients, never from activeAbility.
+    // activeAbility may itself be a fusion ID, so casting it to EvolutionId
+    // silently made follow-up combinations fail to match.
+    const ingredients = new Set(this.absorbedRawTypes);
+    const hasIngredients = (parts: readonly EvolutionId[]) => parts.every((part) => ingredients.has(part));
+
+    const tri = Object.values(TRI_FUSIONS).find(
+      (recipe) => recipe.components.includes(evoType) && hasIngredients(recipe.components)
+    );
+    const combo = Object.values(COMBINATIONS).find(
+      (recipe) => recipe.requires.includes(evoType) && hasIngredients(recipe.requires)
+    );
+    const legendary = Object.values(LEGENDARY_EVOLUTIONS).find(
+      (recipe) => recipe.requiresPair.includes(evoType) && hasIngredients(recipe.requiresPair)
+    );
+
+    // Highest tier wins when this absorption completes more than one recipe.
     let finalAbility: ActiveAbilityId = evoType;
-    let tierDiscovered: string = 'base';
-
-    // 1. Check undiscovered Tri-Fusions triggered by the newly absorbed element
-    const newTri = findTriFusionFromUnlocked([...this.absorbedRawTypes, ...this.unlockedAbilities]);
-    if (newTri && newTri.components.includes(evoType)) {
-      if (!this.unlockedAbilities.includes(newTri.id)) this.unlockedAbilities.push(newTri.id);
-      finalAbility = newTri.id;
+    let tierDiscovered = 'base';
+    if (tri) {
+      finalAbility = tri.id;
       tierDiscovered = 'trifusion';
       soundManager.playCombine();
-    } else {
-      // 2. Check Dual Combination Fusions with active or previously absorbed elements
-      let matchedCombo = findCombination(this.activeAbility as EvolutionId, evoType);
-      if (!matchedCombo) {
-        for (const prev of this.absorbedRawTypes) {
-          if (prev !== evoType) {
-            const c = findCombination(prev, evoType);
-            if (c && !this.unlockedAbilities.includes(c.id)) {
-              matchedCombo = c;
-              break;
-            }
-          }
-        }
-      }
-      if (matchedCombo) {
-        if (!this.unlockedAbilities.includes(matchedCombo.id)) this.unlockedAbilities.push(matchedCombo.id);
-        finalAbility = matchedCombo.id;
-        tierDiscovered = 'fusion';
-        soundManager.playCombine();
-      } else {
-        // 3. Check Rare Legendary Pairs involving the newly absorbed element
-        const leg = findLegendaryFromUnlocked([...this.absorbedRawTypes, ...this.unlockedAbilities]);
-        if (leg && leg.requiresPair.includes(evoType)) {
-          if (!this.unlockedAbilities.includes(leg.id)) this.unlockedAbilities.push(leg.id);
-          finalAbility = leg.id;
-          tierDiscovered = 'legendary';
-          soundManager.playCombine();
-        }
-      }
+    } else if (combo) {
+      finalAbility = combo.id;
+      tierDiscovered = 'fusion';
+      soundManager.playCombine();
+    } else if (legendary) {
+      finalAbility = legendary.id;
+      tierDiscovered = 'legendary';
+      soundManager.playCombine();
+    }
+
+    if (finalAbility !== evoType && !this.unlockedAbilities.includes(finalAbility)) {
+      this.unlockedAbilities.push(finalAbility);
     }
 
     this.activeAbility = finalAbility;
