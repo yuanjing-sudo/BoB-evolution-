@@ -15,21 +15,8 @@ import {
 } from '../types/game';
 import { LEGENDARY_EVOLUTIONS, TRI_FUSIONS } from './legendaryEvolutions';
 
-export const BASE_PHYSICS: PhysicsModifiers = {
-  mass: 1.0,
-  jumpForce: 15.0,
-  bounciness: 0.15,
-  friction: 0.85,
-  speedMultiplier: 1.0,
-  gravityScale: 1.0,
-  glideFactor: 0.0,
-  canBreakWeakWalls: false,
-  canSlideOnWater: false,
-  immuneToLava: false,
-  powerCircuits: false,
-  attractMetal: false,
-  wallBounce: false,
-};
+import { BASE_PHYSICS } from './basePhysics';
+export { BASE_PHYSICS } from './basePhysics';
 
 export const EVOLUTIONS: Record<EvolutionId, EvolutionDefinition> = {
   normal: {
