@@ -215,6 +215,15 @@ export class GameEngine {
     this.keys.delete(e.code);
   };
 
+  private onWindowBlur = () => {
+    // Browsers may omit keyup when focus moves to another tab or app.
+    // Clear held input so the blob cannot keep moving or jumping unattended.
+    this.keys.clear();
+    this.touchMove.x = 0;
+    this.touchMove.z = 0;
+    this.isTouchJumpHeld = false;
+  };
+
   private onResize = () => {
     if (!this.container || this.disposed) return;
     const w = this.container.clientWidth || window.innerWidth;
@@ -273,6 +282,7 @@ export class GameEngine {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('blur', this.onWindowBlur);
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointermove', this.onEditorPointerMove);
     canvas.addEventListener('pointerdown', this.onEditorPointerDown);
@@ -1048,6 +1058,7 @@ export class GameEngine {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('blur', this.onWindowBlur);
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('pointermove', this.onEditorPointerMove);
     canvas.removeEventListener('pointerdown', this.onEditorPointerDown);
