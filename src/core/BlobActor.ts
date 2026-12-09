@@ -241,6 +241,19 @@ export class BlobActor {
     this.bodyMat.opacity = ability === 'shadow' || ability === 'volt_phantom' ? 0.62 : 0.94;
     this.innerMat.color.set(meta.secondaryColor);
 
+    // Keep the complete blob rig renderable after every form transition.
+    // A previous cosmetic/effect should never be able to hide the core meshes.
+    this.group.visible = true;
+    this.bodyMesh.visible = true;
+    this.innerCore.visible = true;
+    this.eyeGroup.visible = true;
+    this.rigGroup.visible = true;
+    this.bodyMat.visible = true;
+    this.innerMat.visible = true;
+    this.bodyMat.transparent = true;
+    this.bodyMat.opacity = ability === 'shadow' || ability === 'volt_phantom' ? 0.72 : 0.96;
+    this.bodyMat.depthWrite = true;
+
     // Ability-specific 3D accessories
     const mod = meta.modifiers;
     if (ability === 'spring' || ability === 'sky_glider' || ability === 'solarflare' || ability === 'cosmic_apex') {
@@ -292,14 +305,32 @@ export class BlobActor {
       this.rigGroup.add(flameRing);
     }
 
-    if (meta.tier === 'trifusion' || meta.tier === 'legendary') {
-      const crownRing = new THREE.Mesh(
-        new THREE.TorusGeometry(1.08, 0.045, 8, 32),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(meta.secondaryColor), transparent: true, opacity: 0.7 })
+    if (meta.tier !== 'base') {
+      // Every synthesized form gets a visible identity ring; higher tiers get
+      // an additional orbit so the fusion remains visually obvious.
+      const fusionRing = new THREE.Mesh(
+        new THREE.TorusGeometry(meta.tier === 'fusion' ? 0.98 : 1.08, meta.tier === 'fusion' ? 0.065 : 0.05, 10, 36),
+        new THREE.MeshStandardMaterial({
+          color: new THREE.Color(meta.secondaryColor),
+          emissive: new THREE.Color(meta.emissiveColor),
+          emissiveIntensity: meta.tier === 'trifusion' ? 1.0 : 0.65,
+          metalness: 0.72,
+          roughness: 0.2,
+        })
       );
-      crownRing.name = 'apexRing';
-      crownRing.rotation.x = Math.PI / 2.4;
-      this.rigGroup.add(crownRing);
+      fusionRing.name = 'apexRing';
+      fusionRing.rotation.x = Math.PI / 2.4;
+      this.rigGroup.add(fusionRing);
+
+      if (meta.tier === 'trifusion' || meta.tier === 'legendary') {
+        const outerRing = new THREE.Mesh(
+          new THREE.TorusGeometry(1.22, 0.035, 8, 40),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(meta.color), transparent: true, opacity: 0.82 })
+        );
+        outerRing.name = 'outerApexRing';
+        outerRing.rotation.x = Math.PI / 3.2;
+        this.rigGroup.add(outerRing);
+      }
     }
   }
 
