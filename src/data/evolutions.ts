@@ -1,15 +1,26 @@
 /**
- * Blob Evolution - Evolutions and Combinations Registry
+ * Blob Evolution - Evolution & Combination Catalog
+ * 8 Primary Evolutions, 6 Dual Combinations, and Unified Ability lookup across all 23 forms.
  */
 
-import { EvolutionDefinition, CombinationDefinition, EvolutionId, CombinationId } from '../types/game';
+import {
+  EvolutionId,
+  EvolutionDefinition,
+  CombinationId,
+  CombinationDefinition,
+  ActiveAbilityId,
+  PhysicsModifiers,
+  LegendaryId,
+  TriFusionId,
+} from '../types/game';
+import { LEGENDARY_EVOLUTIONS, TRI_FUSIONS } from './legendaryEvolutions';
 
-export const BASE_PHYSICS = {
-  speedMultiplier: 1.0,
-  jumpForce: 13.5,
+export const BASE_PHYSICS: PhysicsModifiers = {
   mass: 1.0,
-  friction: 0.88,
-  bounciness: 0.25,
+  jumpForce: 15.0,
+  bounciness: 0.15,
+  friction: 0.85,
+  speedMultiplier: 1.0,
   gravityScale: 1.0,
   glideFactor: 0.0,
   canBreakWeakWalls: false,
@@ -23,167 +34,165 @@ export const BASE_PHYSICS = {
 export const EVOLUTIONS: Record<EvolutionId, EvolutionDefinition> = {
   normal: {
     id: 'normal',
-    name: 'Jelly Blob',
-    badge: 'Standard',
-    title: 'The Living Primordial Slime',
-    description: 'A cute, elastic living blob with balanced movement and natural curiosity.',
-    lore: 'Born in the glowing crystalline dew of Green Meadows, this gentle organism possesses the rare cellular trait of adaptive environmental assimilation.',
-    absorbItemName: 'Default Form',
-    color: '#38bdf8', // Vibrant Cyan
-    secondaryColor: '#ec4899', // Pink
+    name: 'Normal Blob',
+    badge: 'Base Form',
+    title: 'The Original Living Jelly',
+    description: 'Smooth, balanced, and endlessly curious. Absorbs materials from the world to unlock transformative new physics.',
+    lore: 'Born from primordial nutrient gel, it possesses an infinitely adaptable cellular membrane.',
+    absorbItemName: 'Base Nucleus',
+    color: '#38bdf8',
+    secondaryColor: '#ec4899',
     emissiveColor: '#0284c7',
-    iconName: 'Smile',
-    keyStrengths: ['Balanced agility', 'Squishy elasticity', 'Universal absorption compatibility'],
-    weakness: 'Standard physical limitations',
+    iconName: 'Droplet',
+    keyStrengths: ['Balanced speed & traction', 'Reliable precision jumps', 'Universal absorption capacity'],
+    weakness: 'Lacks specialized traversal powers',
     modifiers: { ...BASE_PHYSICS },
   },
   spring: {
     id: 'spring',
     name: 'Spring Blob',
-    badge: 'Super Jump',
-    title: 'High-Altitude Leaper',
-    description: 'Coiled with kinetic tension. Unleashes extraordinary vertical jumps to reach towering ledges.',
-    lore: 'Infused with compressed alloy spring mechanics, its cellular structure acts as a biological trampoline.',
-    absorbItemName: 'Coiled Spring',
-    color: '#f59e0b', // Amber / Gold
-    secondaryColor: '#fef08a',
+    badge: 'Acrobat',
+    title: 'Elastic Kinetic Core',
+    description: 'Absorbed helical torsion springs. Capable of reaching soaring heights and activating mechanical launch pads.',
+    lore: 'Kinetic potential compresses inside its coiled core before erupting upward in colossal leaps.',
+    absorbItemName: 'Coil Spring',
+    color: '#f59e0b',
+    secondaryColor: '#fef3c7',
     emissiveColor: '#d97706',
     iconName: 'ArrowUpCircle',
-    keyStrengths: ['+80% Jump Height', 'Bounce off bounce pads', 'High platform traversal'],
-    weakness: 'Harder to steer with precision mid-leap',
+    keyStrengths: ['Massive vertical leap force', 'Amplified rebound on bounce pads', 'Clears steep cliff tiers'],
+    weakness: 'High jump altitude leaves you briefly exposed in mid-air',
     modifiers: {
       ...BASE_PHYSICS,
       jumpForce: 21.5,
-      bounciness: 0.65,
-      speedMultiplier: 1.05,
+      bounciness: 0.35,
+      speedMultiplier: 1.08,
     },
   },
   metal: {
     id: 'metal',
     name: 'Metal Blob',
-    badge: 'Heavy Mass',
-    title: 'Ironclad Juggernaut',
-    description: 'Dense and heavy. Capable of shattering cracked stone barriers, pressing heavy plates, and resisting wind.',
-    lore: 'Hardened by forged iron ores, this dense form anchors firmly to the ground and shatters fragile obstacles.',
-    absorbItemName: 'Iron Anvil / Ingot',
-    color: '#94a3b8', // Silver Slate
-    secondaryColor: '#475569',
-    emissiveColor: '#334155',
+    badge: 'Juggernaut',
+    title: 'Polished Ironclad',
+    description: 'Dense liquid alloy. Anchors against fierce winds, depresses heavy switches, and smashes through wood & cracked walls.',
+    lore: 'Forged from cold-rolled anvil steel, its mass triples instantly while retaining gelatinous articulation.',
+    absorbItemName: 'Forged Anvil',
+    color: '#94a3b8',
+    secondaryColor: '#e2e8f0',
+    emissiveColor: '#475569',
     iconName: 'Shield',
-    keyStrengths: ['Heavy mass activates heavy plates', 'Crushes weak barriers', 'Immune to wind gusts'],
-    weakness: 'Lower jump height and heavier inertia',
+    keyStrengths: ['Breaks weak wood & stone walls', 'Locks heavy pressure plates', 'Immune to wind gusts'],
+    weakness: 'Heavy density limits vertical jump height',
     modifiers: {
       ...BASE_PHYSICS,
       mass: 3.5,
-      jumpForce: 8.5,
-      friction: 0.94,
-      canBreakWeakWalls: true,
+      jumpForce: 11.2,
       speedMultiplier: 0.85,
+      canBreakWeakWalls: true,
     },
   },
   ice: {
     id: 'ice',
     name: 'Ice Blob',
-    badge: 'Zero Friction',
-    title: 'Glacial Skater',
-    description: 'Ultra-smooth and frictionless. Slides at rapid velocity and glides effortlessly across water hazards.',
-    lore: 'Frozen crystal lattices lower surface drag to near zero, freezing the moisture below to create instant ice trails.',
+    badge: 'Cryo Skater',
+    title: 'Sub-Zero Crystalline',
+    description: 'Stripped of surface friction to rocket across platforms and skim cleanly over water hazards without sinking.',
+    lore: 'Maintains a razor-thin frost glaze underneath its belly, freezing the surface tension of liquids.',
     absorbItemName: 'Glacial Crystal',
-    color: '#67e8f9', // Cyan Ice
-    secondaryColor: '#e0f2fe',
+    color: '#22d3ee',
+    secondaryColor: '#ecfeff',
     emissiveColor: '#06b6d4',
     iconName: 'Snowflake',
-    keyStrengths: ['Ultra low friction slide', 'Skates over water hazards', 'High drift velocity'],
-    weakness: 'Requires counter-steering to brake',
+    keyStrengths: ['Walk & glide safely over water', 'Fast momentum conservation', 'Douses Ember Wisps'],
+    weakness: 'Low friction makes stopping on tight edges tricky',
     modifiers: {
       ...BASE_PHYSICS,
-      friction: 0.04,
-      speedMultiplier: 1.35,
+      friction: 0.08,
+      speedMultiplier: 1.38,
       canSlideOnWater: true,
-      bounciness: 0.15,
     },
   },
   rubber: {
     id: 'rubber',
     name: 'Rubber Blob',
     badge: 'Ricochet',
-    title: 'Kinetic Bouncer',
-    description: 'Hyper-elastic polymer body. Ricochets off vertical walls and absorbs heavy landing impacts without slowing.',
-    lore: 'Synthesized from natural rubber latex, impacts are converted into forward ricochet momentum.',
-    absorbItemName: 'Rubber Sphere',
-    color: '#a3e635', // Neon Lime
-    secondaryColor: '#facc15',
-    emissiveColor: '#65a30d',
+    title: 'Super-Elastic Vulcanite',
+    description: 'Rebounds crisply off walls and canyon cliffs to perform high-energy pinball wall ricochets.',
+    lore: 'Cross-linked natural vulcanized polymers turn every collision wall into a launchpad.',
+    absorbItemName: 'Bouncy Polymer Sphere',
+    color: '#ec4899',
+    secondaryColor: '#fce7f3',
+    emissiveColor: '#db2777',
     iconName: 'Maximize2',
-    keyStrengths: ['Wall bounce and ricochet jumps', 'High elasticity', 'Smooth impact absorption'],
-    weakness: 'Can bounce uncontrollably in tight corridors',
+    keyStrengths: ['Energetic wall-bounce ricochets', 'Automated vertical rebound', 'Nimble air agility'],
+    weakness: 'Hard to settle still on sloped or bouncy surfaces',
     modifiers: {
       ...BASE_PHYSICS,
-      bounciness: 0.88,
+      bounciness: 0.85,
       wallBounce: true,
-      speedMultiplier: 1.15,
-      jumpForce: 15.0,
+      jumpForce: 16.5,
+      speedMultiplier: 1.12,
     },
   },
   electric: {
     id: 'electric',
     name: 'Electric Blob',
-    badge: 'Circuit Power',
-    title: 'Volt Conductor',
-    description: 'Radiating ionized energy. Powers deactivated generators, opens electric blast gates, and sparks circuits.',
-    lore: 'Capacitive charge stored in the core allows the blob to bridge broken electrical circuits seamlessly.',
-    absorbItemName: 'Spark Battery',
-    color: '#eab308', // Electric Yellow
-    secondaryColor: '#38bdf8',
+    badge: 'Conductor',
+    title: 'Living Tesla Sphere',
+    description: 'Crackling plasma node. Energizes electrical wall switches, short-circuits Volt Drones, and boosts dash tempo.',
+    lore: 'Millions of arcing micro-sparks orbit within its translucent plasma sheath.',
+    absorbItemName: 'High-Voltage Capacitor',
+    color: '#eab308',
+    secondaryColor: '#fef9c3',
     emissiveColor: '#ca8a04',
     iconName: 'Zap',
-    keyStrengths: ['Powers electric switches & doors', 'Agile ionized acceleration', 'Spark aura'],
-    weakness: 'Discharges quickly when touching water',
+    keyStrengths: ['Activates electrical circuit switches', 'Short-circuits Volt Drones', 'High sprint speed'],
+    weakness: 'Light mass provides no barrier-smashing strength',
     modifiers: {
       ...BASE_PHYSICS,
-      speedMultiplier: 1.25,
+      speedMultiplier: 1.28,
       powerCircuits: true,
     },
   },
   fire: {
     id: 'fire',
     name: 'Fire Blob',
-    badge: 'Heat Immune',
-    title: 'Molten Core',
-    description: 'Blazing with thermal radiance. Walks through molten lava unscathed and melts blocking ice barriers.',
-    lore: 'Superheated magma pulses through the mantle, generating thermal shields and illuminating dark caverns.',
-    absorbItemName: 'Magma Torch',
-    color: '#f97316', // Fiery Orange
-    secondaryColor: '#ef4444',
+    badge: 'Pyro Core',
+    title: 'Molten Magma Spirit',
+    description: 'Walks unscathed over molten lava, melts frozen ice blocks, disables Frost Turrets, and activates Heat Switches.',
+    lore: 'Contains a miniaturized geothermal ember heart burning peacefully at 1,800 degrees.',
+    absorbItemName: 'Ember Orb',
+    color: '#f97316',
+    secondaryColor: '#fef08a',
     emissiveColor: '#ea580c',
     iconName: 'Flame',
-    keyStrengths: ['Immune to lava & flame traps', 'Melts ice blocks on touch', 'Illuminates dark caves'],
-    weakness: 'Extinguished in deep water pools',
+    keyStrengths: ['Immune to magma & lava', 'Melts solid ice barricades', 'Clears thick fog sightlines'],
+    weakness: 'Water hazards extinguish & reset standard Fire form',
     modifiers: {
       ...BASE_PHYSICS,
       immuneToLava: true,
-      speedMultiplier: 1.1,
+      speedMultiplier: 1.15,
     },
   },
   feather: {
     id: 'feather',
     name: 'Feather Blob',
-    badge: 'Glide & Float',
-    title: 'Zephyr Glider',
-    description: 'Feather-light mass and aerodynamic buoyancy. Floats gracefully across vast chasms and rides updrafts.',
-    lore: 'Fluffy plumage and low density allow it to catch thermal drafts and glide gently without fall impact.',
-    absorbItemName: 'Golden Feather',
-    color: '#c084fc', // Lilac / Sky Violet
+    badge: 'Aviator',
+    title: 'Stratosphere Drifter',
+    description: 'Reduced mass catches rising air vents and lets you glide smoothly across vast chasms by holding Jump.',
+    lore: 'Woven aerodynamic plumage halves gravitational pull to turn every cliff into a runway.',
+    absorbItemName: 'Golden Plume',
+    color: '#c084fc',
     secondaryColor: '#fdf4ff',
     emissiveColor: '#9333ea',
     iconName: 'Feather',
-    keyStrengths: ['Gentle floating glide (Hold Space)', 'Rises on wind air vents', 'Zero fall damage'],
-    weakness: 'Too light to trigger heavy pressure plates',
+    keyStrengths: ['Low-descent gliding (Hold Space)', 'Rides vertical wind vents skyward', 'Extended air control'],
+    weakness: 'Too light to depress heavy plates or resist strong gusts',
     modifiers: {
       ...BASE_PHYSICS,
-      gravityScale: 0.38,
-      glideFactor: 0.85,
-      jumpForce: 14.0,
+      gravityScale: 0.42,
+      glideFactor: 0.88,
+      jumpForce: 14.5,
       mass: 0.4,
     },
   },
@@ -192,18 +201,19 @@ export const EVOLUTIONS: Record<EvolutionId, EvolutionDefinition> = {
     name: 'Magnetic Blob',
     badge: 'Lodestone',
     title: 'Ferro Attractor',
-    description: 'Polar magnetic field. Attracts metallic shards from distance, pulls movable metal platforms, and locks to rails.',
-    lore: 'Natural neodymium polarity pulls distant metallic minerals and controls magnetic levitation devices.',
+    description: 'Emits a broad magnetic field pulling distant stars toward you, dragging heavy iron crates, and unlocking magnetic relays.',
+    lore: 'Synchronized neodymium poles tether distant ferromagnetic cargo without physical contact.',
     absorbItemName: 'Horseshoe Magnet',
-    color: '#6366f1', // Indigo Purple
+    color: '#6366f1',
     secondaryColor: '#ec4899',
     emissiveColor: '#4f46e5',
     iconName: 'Compass',
-    keyStrengths: ['Attracts distant metal collectibles', 'Pulls movable magnetic bridges', 'Magnetic switch interaction'],
-    weakness: 'Affected by external electromagnetic fields',
+    keyStrengths: ['Pulls heavy Iron Cargo Crates', 'Attracts distant Star Fragments', 'Triggers Magnetic Switches'],
+    weakness: 'Moderate jump height without Spring infusion',
     modifiers: {
       ...BASE_PHYSICS,
       attractMetal: true,
+      magnetRange: 11.0,
       speedMultiplier: 1.1,
     },
   },
@@ -215,15 +225,15 @@ export const COMBINATIONS: Record<CombinationId, CombinationDefinition> = {
     name: 'Titan Smash',
     title: 'Colossal Impact',
     requires: ['spring', 'metal'],
-    description: 'Combines the extreme jump height of Spring with the crushing density of Metal.',
-    specialAbility: 'Giant high jump followed by a ground-pound impact that shatters reinforced walls.',
-    color: '#e11d48', // Rose Red
+    description: 'Unites Spring leap velocity with armored Iron mass to smash through even Reinforced Metal bulkheads.',
+    specialAbility: 'Ground-Pound Shockwave & Reinforced Armor Breaker.',
+    color: '#e11d48',
     secondaryColor: '#64748b',
     emissiveColor: '#be123c',
     modifiers: {
       ...BASE_PHYSICS,
       mass: 4.0,
-      jumpForce: 20.0,
+      jumpForce: 20.5,
       canBreakWeakWalls: true,
       bounciness: 0.35,
     },
@@ -233,15 +243,15 @@ export const COMBINATIONS: Record<CombinationId, CombinationDefinition> = {
     name: 'Superconductor',
     title: 'Hyper-Velocity Surge',
     requires: ['ice', 'electric'],
-    description: 'Combines the zero-friction glide of Ice with the lightning power of Electric.',
-    specialAbility: 'Near-infinite velocity glide leaving an electrified trail that powers entire circuit networks.',
-    color: '#06b6d4', // Cyan Electric
+    description: 'Eliminates resistance entirely, skating over water at extreme velocity while energizing electrical relays.',
+    specialAbility: 'Zero-Resistance Lightning Skate.',
+    color: '#06b6d4',
     secondaryColor: '#facc15',
     emissiveColor: '#0891b2',
     modifiers: {
       ...BASE_PHYSICS,
-      friction: 0.02,
-      speedMultiplier: 1.7,
+      friction: 0.03,
+      speedMultiplier: 1.72,
       powerCircuits: true,
       canSlideOnWater: true,
     },
@@ -249,89 +259,117 @@ export const COMBINATIONS: Record<CombinationId, CombinationDefinition> = {
   magma_bounce: {
     id: 'magma_bounce',
     name: 'Magma Bounce',
-    title: 'Volcanic Ricochet',
+    title: 'Volcanic Pinball',
     requires: ['fire', 'rubber'],
-    description: 'Combines the thermal immunity of Fire with the wall-ricochet elasticity of Rubber.',
-    specialAbility: 'Bounces violently off lava walls and molten ceilings without taking thermal damage.',
-    color: '#ea580c', // Bright Orange
-    secondaryColor: '#84cc16',
-    emissiveColor: '#c2410c',
+    description: 'Thermally shielded rubber polymers bounce effortlessly off canyon walls above rivers of magma.',
+    specialAbility: 'Lava Immunity + Wall Ricochet.',
+    color: '#fb923c',
+    secondaryColor: '#f472b6',
+    emissiveColor: '#ea580c',
     modifiers: {
       ...BASE_PHYSICS,
-      immuneToLava: true,
+      bounciness: 0.88,
       wallBounce: true,
-      bounciness: 0.94,
-      speedMultiplier: 1.25,
-      jumpForce: 16.0,
+      immuneToLava: true,
+      jumpForce: 17.5,
     },
   },
   graviton: {
     id: 'graviton',
-    name: 'Graviton Lodestone',
-    title: 'Gravity Singularity',
+    name: 'Graviton Blob',
+    title: 'Ferromagnetic Core',
     requires: ['magnetic', 'metal'],
-    description: 'Combines Magnetic polarity with Metal mass to create a localized gravitational core.',
-    specialAbility: 'Pulls heavy magnetic platforms from extreme range and anchors firmly on any surface.',
-    color: '#7c3aed', // Royal Violet
-    secondaryColor: '#94a3b8',
-    emissiveColor: '#6d28d9',
+    description: 'Heavy armored core amplifying magnetic pull range to 14m for effortless cargo-crate puzzle control.',
+    specialAbility: 'Amplified 14m Crate Tractor Beam & Wall Breaker.',
+    color: '#4f46e5',
+    secondaryColor: '#cbd5e1',
+    emissiveColor: '#3730a3',
     modifiers: {
       ...BASE_PHYSICS,
-      mass: 4.2,
+      mass: 3.6,
       attractMetal: true,
+      magnetRange: 14.0,
       canBreakWeakWalls: true,
-      jumpForce: 9.5,
     },
   },
   sky_glider: {
     id: 'sky_glider',
     name: 'Sky Glider',
-    title: 'Stratosphere Soarer',
+    title: 'Zephyr Acrobat',
     requires: ['feather', 'spring'],
-    description: 'Combines the spring leap with aerodynamic gliding for effortless long-distance flight.',
-    specialAbility: 'Launches sky-high into the air, followed by prolonged controlled horizontal flight.',
-    color: '#38bdf8', // Sky Blue
-    secondaryColor: '#f472b6',
+    description: 'Propels sky-high vertical launches directly into effortless high-altitude gliding.',
+    specialAbility: 'Stratospheric Leap & Feather Glide.',
+    color: '#38bdf8',
+    secondaryColor: '#e879f9',
     emissiveColor: '#0284c7',
     modifiers: {
       ...BASE_PHYSICS,
-      jumpForce: 24.0,
-      gravityScale: 0.3,
+      gravityScale: 0.32,
       glideFactor: 0.92,
-      speedMultiplier: 1.2,
+      jumpForce: 22.5,
+      speedMultiplier: 1.25,
+      mass: 0.45,
     },
   },
-  thermo_vapor: {
-    id: 'thermo_vapor',
-    name: 'Thermo Vapor',
-    title: 'Steam Jet Alchemist',
-    requires: ['fire', 'ice'],
-    description: 'Combines extreme hot and cold to generate pressurized steam jets and rapid temperature control.',
-    specialAbility: 'Emits a boiling steam cloud that melts ice, cools lava, and propels the blob across hazards.',
-    color: '#f43f5e', // Hot pink / steam
-    secondaryColor: '#a5f3fc',
-    emissiveColor: '#e11d48',
+  electromagnet: {
+    id: 'electromagnet',
+    name: 'Electromagnet',
+    title: 'Polarity Dynamo',
+    requires: ['electric', 'magnetic'],
+    description: 'Powered solenoid simultaneously triggers both Electric and Magnetic relays while pulling crates.',
+    specialAbility: 'Dual Circuit + Magnet Relay Overload.',
+    color: '#a855f7',
+    secondaryColor: '#facc15',
+    emissiveColor: '#7e22ce',
     modifiers: {
       ...BASE_PHYSICS,
-      immuneToLava: true,
-      canSlideOnWater: true,
-      speedMultiplier: 1.3,
-      jumpForce: 15.5,
+      attractMetal: true,
+      magnetRange: 12.0,
+      powerCircuits: true,
+      speedMultiplier: 1.32,
     },
   },
 };
 
-/**
- * Checks if combining two abilities produces a recognized combination
- */
 export function findCombination(a: EvolutionId, b: EvolutionId): CombinationDefinition | null {
-  if (a === b || a === 'normal' || b === 'normal') return null;
-
   for (const combo of Object.values(COMBINATIONS)) {
-    const [reqA, reqB] = combo.requires;
-    if ((reqA === a && reqB === b) || (reqA === b && reqB === a)) {
+    const [r1, r2] = combo.requires;
+    if ((r1 === a && r2 === b) || (r1 === b && r2 === a)) {
       return combo;
     }
   }
   return null;
+}
+
+export interface UnifiedAbilityMeta {
+  id: ActiveAbilityId;
+  name: string;
+  title: string;
+  description: string;
+  color: string;
+  secondaryColor: string;
+  emissiveColor: string;
+  tier: 'base' | 'fusion' | 'legendary' | 'trifusion';
+  modifiers: PhysicsModifiers;
+}
+
+export function getAbilityMeta(id: ActiveAbilityId): UnifiedAbilityMeta {
+  if (id in EVOLUTIONS) {
+    const e = EVOLUTIONS[id as EvolutionId];
+    return { id: e.id, name: e.name, title: e.title, description: e.description, color: e.color, secondaryColor: e.secondaryColor, emissiveColor: e.emissiveColor, tier: 'base', modifiers: e.modifiers };
+  }
+  if (id in COMBINATIONS) {
+    const c = COMBINATIONS[id as CombinationId];
+    return { id: c.id, name: c.name, title: c.title, description: c.description, color: c.color, secondaryColor: c.secondaryColor, emissiveColor: c.emissiveColor, tier: 'fusion', modifiers: c.modifiers };
+  }
+  if (id in LEGENDARY_EVOLUTIONS) {
+    const l = LEGENDARY_EVOLUTIONS[id as LegendaryId];
+    return { id: l.id, name: l.name, title: l.title, description: l.description, color: l.color, secondaryColor: l.secondaryColor, emissiveColor: l.emissiveColor, tier: 'legendary', modifiers: l.modifiers };
+  }
+  if (id in TRI_FUSIONS) {
+    const t = TRI_FUSIONS[id as TriFusionId];
+    return { id: t.id, name: t.name, title: t.title, description: t.description, color: t.color, secondaryColor: t.secondaryColor, emissiveColor: t.emissiveColor, tier: 'trifusion', modifiers: t.modifiers };
+  }
+  const fallback = EVOLUTIONS.normal;
+  return { id: 'normal', name: fallback.name, title: fallback.title, description: fallback.description, color: fallback.color, secondaryColor: fallback.secondaryColor, emissiveColor: fallback.emissiveColor, tier: 'base', modifiers: fallback.modifiers };
 }

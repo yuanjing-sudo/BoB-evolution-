@@ -1,7 +1,7 @@
 /**
  * Blob Evolution - Advanced Multi-Channel Polyphonic Music Synthesizer
  * 16-step sequencer with synthesized 808 kick, snare, hi-hats, bass synth,
- * lead arpeggiator, and dedicated compositions for Worlds 1-6, Menu, and Boss Battles.
+ * lead arpeggiator, and dedicated compositions for Worlds 1-8, Menu, Sandbox, Boss, and Endless.
  */
 
 export type SongTheme =
@@ -12,6 +12,17 @@ export type SongTheme =
   | 'volcanic'
   | 'magnetic'
   | 'sky'
+  | 'quantum'
+  | 'cosmic'
+  | 'sandbox'
+  | 'world1'
+  | 'world2'
+  | 'world3'
+  | 'world4'
+  | 'world5'
+  | 'world6'
+  | 'world7'
+  | 'world8'
   | 'boss'
   | 'endless';
 
@@ -19,8 +30,8 @@ interface StepPattern {
   kick: boolean[];
   snare: boolean[];
   hihat: boolean[];
-  bassNotes: number[]; // Frequencies in Hz (0 = rest)
-  leadNotes: number[]; // Frequencies in Hz
+  bassNotes: number[];
+  leadNotes: number[];
 }
 
 export class AdvancedMusicSynth {
@@ -32,13 +43,11 @@ export class AdvancedMusicSynth {
   private bpm: number = 124;
   private currentTheme: SongTheme = 'menu';
 
-  // Gain nodes
   private masterGain: GainNode | null = null;
   private drumGain: GainNode | null = null;
   private synthGain: GainNode | null = null;
 
-  // Patterns
-  private patterns: Record<SongTheme, StepPattern> = {
+  private patterns: Record<'menu' | 'meadows' | 'frozen' | 'factory' | 'volcanic' | 'magnetic' | 'sky' | 'quantum' | 'cosmic' | 'sandbox' | 'boss' | 'endless', StepPattern> = {
     menu: {
       kick:  [true, false, false, false, true, false, false, false, true, false, false, false, true, false, false, false],
       snare: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
@@ -88,6 +97,27 @@ export class AdvancedMusicSynth {
       bassNotes: [164.81, 0, 164.81, 0, 185.0, 0, 185.0, 0, 207.65, 0, 207.65, 0, 220.0, 0, 220.0, 0],
       leadNotes: [659.25, 740.0, 830.61, 987.77, 740.0, 830.61, 987.77, 1108.73, 830.61, 987.77, 1108.73, 1318.51, 987.77, 1108.73, 1318.51, 1479.98],
     },
+    quantum: {
+      kick:  [true, false, false, true, true, false, false, false, true, false, true, false, true, false, false, true],
+      snare: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
+      hihat: [true, false, true, true, true, false, true, true, true, false, true, true, true, false, true, true],
+      bassNotes: [146.83, 0, 146.83, 196.0, 0, 174.61, 0, 146.83, 130.81, 0, 130.81, 164.81, 0, 196.0, 0, 146.83],
+      leadNotes: [587.33, 698.46, 880.0, 1046.5, 698.46, 880.0, 1046.5, 1174.66, 523.25, 659.25, 783.99, 987.77, 659.25, 783.99, 1046.5, 1174.66],
+    },
+    cosmic: {
+      kick:  [true, false, false, false, true, false, true, false, true, false, false, false, true, false, true, false],
+      snare: [false, false, false, false, true, false, false, true, false, false, false, false, true, false, false, false],
+      hihat: [true, true, false, true, true, false, true, false, true, true, false, true, true, false, true, false],
+      bassNotes: [92.5, 0, 110.0, 0, 123.47, 0, 138.59, 0, 92.5, 0, 123.47, 0, 146.83, 0, 164.81, 0],
+      leadNotes: [369.99, 440.0, 554.37, 659.25, 440.0, 554.37, 659.25, 880.0, 493.88, 587.33, 739.99, 987.77, 587.33, 739.99, 880.0, 1108.73],
+    },
+    sandbox: {
+      kick:  [true, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false],
+      snare: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
+      hihat: [true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false],
+      bassNotes: [130.81, 0, 0, 0, 164.81, 0, 0, 0, 196.0, 0, 0, 0, 174.61, 0, 0, 0],
+      leadNotes: [523.25, 0, 659.25, 0, 783.99, 0, 659.25, 0, 587.33, 0, 698.46, 0, 783.99, 0, 659.25, 0],
+    },
     boss: {
       kick:  [true, false, true, true, false, true, true, false, true, true, false, true, true, false, true, true],
       snare: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false],
@@ -104,13 +134,36 @@ export class AdvancedMusicSynth {
     },
   };
 
+  private resolvePattern(theme: SongTheme): StepPattern {
+    switch (theme) {
+      case 'world1':
+        return this.patterns.meadows;
+      case 'world2':
+        return this.patterns.frozen;
+      case 'world3':
+        return this.patterns.factory;
+      case 'world4':
+        return this.patterns.volcanic;
+      case 'world5':
+        return this.patterns.magnetic;
+      case 'world6':
+        return this.patterns.sky;
+      case 'world7':
+        return this.patterns.quantum;
+      case 'world8':
+        return this.patterns.cosmic;
+      default:
+        return this.patterns[theme] || this.patterns.menu;
+    }
+  }
+
   private initAudio() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.18;
+      this.masterGain.gain.value = 0.16;
       this.masterGain.connect(this.ctx.destination);
 
       this.drumGain = this.ctx.createGain();
@@ -135,6 +188,7 @@ export class AdvancedMusicSynth {
       this.stop();
     }
     this.isPlaying = true;
+    this.bpm = theme === 'boss' || theme === 'endless' ? 136 : theme === 'quantum' || theme === 'cosmic' ? 128 : 120;
 
     const stepDurationMs = (60 / (this.bpm * 4)) * 1000;
     this.intervalId = window.setInterval(() => {
@@ -145,9 +199,8 @@ export class AdvancedMusicSynth {
   private step() {
     if (!this.ctx || !this.isPlaying || !this.isEnabled) return;
     const t = this.ctx.currentTime;
-    const pat = this.patterns[this.currentTheme];
+    const pat = this.resolvePattern(this.currentTheme);
 
-    // 1. Kick Drum (Synthesized 808 pitch drop)
     if (pat.kick[this.currentStep] && this.drumGain) {
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -162,7 +215,6 @@ export class AdvancedMusicSynth {
       osc.stop(t + 0.2);
     }
 
-    // 2. Snare Drum (Triangle body + white noise burst)
     if (pat.snare[this.currentStep] && this.drumGain) {
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -177,7 +229,6 @@ export class AdvancedMusicSynth {
       osc.stop(t + 0.14);
     }
 
-    // 3. Hi-Hat (Filtered noise transient)
     if (pat.hihat[this.currentStep] && this.drumGain) {
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
@@ -191,7 +242,6 @@ export class AdvancedMusicSynth {
       osc.stop(t + 0.05);
     }
 
-    // 4. Bassline Synth
     const bassFreq = pat.bassNotes[this.currentStep];
     if (bassFreq > 0 && this.synthGain) {
       const osc = this.ctx.createOscillator();
@@ -206,7 +256,6 @@ export class AdvancedMusicSynth {
       osc.stop(t + 0.24);
     }
 
-    // 5. Lead Arpeggiator Melody
     const leadFreq = pat.leadNotes[this.currentStep];
     if (leadFreq > 0 && this.synthGain) {
       const osc = this.ctx.createOscillator();
@@ -227,7 +276,12 @@ export class AdvancedMusicSynth {
   public setEnabled(enabled: boolean) {
     this.isEnabled = enabled;
     if (this.masterGain) {
-      this.masterGain.gain.value = enabled ? 0.18 : 0;
+      this.masterGain.gain.value = enabled ? 0.16 : 0;
+    }
+    if (enabled && !this.isPlaying) {
+      this.playSong(this.currentTheme);
+    } else if (!enabled && this.isPlaying) {
+      this.stop();
     }
   }
 

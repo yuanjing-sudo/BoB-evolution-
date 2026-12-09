@@ -1,114 +1,163 @@
 /**
- * Blob Evolution - Sandbox & Experiment Lab Overlay
- * Allows players to instantly equip any evolution or fusion combination,
- * tweak physics multipliers, and freely experiment with movement mechanics.
+ * Blob Evolution - Sandbox Laboratory Mode Overlay
+ * Lets players immediately test all 29 evolutions, 5 weather systems, and physics mutators live.
  */
 
-import React from 'react';
-import { X, Sparkles, RefreshCw, Zap, Sliders, ChevronDown } from 'lucide-react';
-import { EVOLUTIONS, COMBINATIONS } from '../data/evolutions';
-import { ActiveAbilityId, EvolutionId, CombinationId } from '../types/game';
+import React, { useState } from 'react';
+import { FlaskConical, Home, RotateCcw, CloudRain } from 'lucide-react';
+import { ActiveAbilityId, WeatherType } from '../types/game';
+import { EVOLUTIONS, COMBINATIONS, getAbilityMeta } from '../data/evolutions';
+import { LEGENDARY_EVOLUTIONS, TRI_FUSIONS } from '../data/legendaryEvolutions';
+import { DAILY_MUTATORS, DailyMutator } from '../gameplay/DailyChallengeManager';
+import { soundManager } from '../audio/soundManager';
 
 interface SandboxModeProps {
   activeAbility: ActiveAbilityId;
   onSelectAbility: (id: ActiveAbilityId) => void;
-  onRestart: () => void;
-  onExit: () => void;
+  onSelectWeather: (type: WeatherType) => void;
+  onSelectMutator: (mut: DailyMutator | null) => void;
+  onResetSandbox: () => void;
+  onExitMenu: () => void;
 }
+
+const ALL_IDS: ActiveAbilityId[] = [
+  ...Object.keys(EVOLUTIONS),
+  ...Object.keys(COMBINATIONS),
+  ...Object.keys(LEGENDARY_EVOLUTIONS),
+  ...Object.keys(TRI_FUSIONS),
+] as ActiveAbilityId[];
+
+const WEATHERS: { id: WeatherType; label: string }[] = [
+  { id: 'clear', label: 'Clear' },
+  { id: 'wind_gust', label: 'Wind Gust' },
+  { id: 'snow_flurry', label: 'Blizzard' },
+  { id: 'heavy_fog', label: 'Heavy Fog' },
+  { id: 'thermal_updraft', label: 'Updraft' },
+];
 
 export const SandboxMode: React.FC<SandboxModeProps> = ({
   activeAbility,
   onSelectAbility,
-  onRestart,
-  onExit,
+  onSelectWeather,
+  onSelectMutator,
+  onResetSandbox,
+  onExitMenu,
 }) => {
+  const [selectedMutId, setSelectedMutId] = useState<string>('none');
+  const [drawerOpen, setDrawerOpen] = useState(true);
+
   return (
-    <div className="absolute top-4 left-4 z-20 pointer-events-auto flex flex-col gap-2 max-w-sm">
-      {/* Sandbox Control Card */}
-      <div className="p-4 rounded-3xl bg-slate-900/90 backdrop-blur-md border border-slate-700/80 shadow-2xl text-white select-none">
-        <div className="flex items-center justify-between mb-3 border-b border-slate-800 pb-2">
-          <div className="flex items-center gap-2">
-            <span className="p-1 rounded-lg bg-amber-500/20 text-amber-400">
-              <Sparkles className="w-4 h-4" />
-            </span>
-            <span className="text-sm font-black font-display tracking-wide">
-              Evolution Sandbox
-            </span>
-          </div>
-          <button
-            onClick={onExit}
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
-            title="Exit to Menu"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Instant Evolution Picker */}
-        <div className="space-y-3">
+    <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-4">
+      {/* Top Bar */}
+      <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 rounded-xl border border-cyan-500/40 bg-slate-950/94 px-4 py-2.5 shadow-xl">
+          <FlaskConical className="h-5 w-5 text-cyan-400" />
           <div>
-            <div className="text-[11px] font-bold uppercase text-slate-400 mb-1.5">
-              Base Evolutions
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {Object.values(EVOLUTIONS).map((evo) => (
-                <button
-                  key={evo.id}
-                  onClick={() => onSelectAbility(evo.id)}
-                  className={`flex items-center gap-1.5 px-2 py-1.5 rounded-xl text-xs font-bold transition active:scale-95 truncate ${
-                    activeAbility === evo.id
-                      ? 'bg-indigo-600 text-white shadow'
-                      : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300'
-                  }`}
-                >
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: evo.color }}
-                  />
-                  <span className="truncate">{evo.name.replace(' Blob', '')}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="text-[11px] font-bold uppercase text-pink-400 mb-1.5">
-              Fusion Combinations
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {Object.values(COMBINATIONS).map((combo) => (
-                <button
-                  key={combo.id}
-                  onClick={() => onSelectAbility(combo.id)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition active:scale-95 truncate ${
-                    activeAbility === combo.id
-                      ? 'bg-pink-600 text-white shadow'
-                      : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300'
-                  }`}
-                >
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: combo.color }}
-                  />
-                  <span className="truncate">{combo.name}</span>
-                </button>
-              ))}
-            </div>
+            <div className="text-xs font-bold uppercase tracking-wider text-cyan-400">Sandbox Physics Lab</div>
+            <div className="text-sm font-black text-white">{getAbilityMeta(activeAbility).name}</div>
           </div>
         </div>
 
-        {/* Reset Stage Button */}
-        <div className="mt-4 pt-3 border-t border-slate-800 flex items-center justify-between">
+        <div className="flex items-center gap-2">
           <button
-            onClick={onRestart}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition active:scale-95"
+            onClick={() => setDrawerOpen((v) => !v)}
+            className="rounded-xl border border-slate-700 bg-slate-950/94 px-3.5 py-2 text-xs font-bold text-slate-200 hover:bg-slate-800"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Reset Arena</span>
+            {drawerOpen ? 'Hide Deck' : 'Show Forms'}
           </button>
-          <span className="text-[11px] text-slate-400 font-mono">WASD / Space</span>
+          <button
+            onClick={() => {
+              soundManager.playClick();
+              onResetSandbox();
+            }}
+            className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950/94 px-3.5 py-2 text-xs font-bold text-slate-200 hover:bg-slate-800"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Reset
+          </button>
+          <button
+            onClick={() => {
+              soundManager.playClick();
+              onExitMenu();
+            }}
+            className="flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-slate-950/94 px-3.5 py-2 text-xs font-bold text-rose-300 hover:bg-slate-800"
+          >
+            <Home className="h-3.5 w-3.5" /> Menu
+          </button>
         </div>
       </div>
+
+      {/* Bottom Interactive Switcher */}
+      {drawerOpen && (
+        <div className="pointer-events-auto mx-auto w-full max-w-5xl rounded-2xl border border-slate-800 bg-slate-950/95 p-3.5 shadow-2xl">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="flex items-center gap-1 font-bold text-sky-400 mr-1">
+                <CloudRain className="h-3.5 w-3.5" /> Weather:
+              </span>
+              {WEATHERS.map((w) => (
+                <button
+                  key={w.id}
+                  onClick={() => {
+                    soundManager.playClick();
+                    onSelectWeather(w.id);
+                  }}
+                  className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 font-semibold text-slate-200 hover:border-sky-400"
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-amber-400">Mutator:</span>
+              <select
+                value={selectedMutId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedMutId(val);
+                  if (val === 'none') onSelectMutator(null);
+                  else onSelectMutator(DAILY_MUTATORS.find((m) => m.id === val) || null);
+                }}
+                className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100 outline-none"
+              >
+                <option value="none">Standard Physics</option>
+                {DAILY_MUTATORS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-1">
+            {ALL_IDS.map((id) => {
+              const m = getAbilityMeta(id);
+              const isSelected = activeAbility === id;
+              return (
+                <button
+                  key={id}
+                  onClick={() => {
+                    soundManager.playClick();
+                    onSelectAbility(id);
+                  }}
+                  className={`shrink-0 rounded-lg border px-3 py-2 text-left transition-colors ${
+                    isSelected
+                      ? 'border-white bg-slate-800 text-white'
+                      : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-600'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: m.color }} />
+                    <span className="text-xs font-bold">{m.name}</span>
+                  </div>
+                  <div className="text-[10px] uppercase text-slate-500 mt-0.5">{m.tier}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

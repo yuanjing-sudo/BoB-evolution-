@@ -1,95 +1,88 @@
 /**
- * Blob Evolution - Pause Menu
- * Quick menu to resume, restart stage, toggle audio, and view keybindings.
+ * Blob Evolution - Clean Pause Overlay
  */
 
 import React from 'react';
-import { Play, RotateCcw, Home, Volume2, VolumeX, Sparkles, X } from 'lucide-react';
+import { Play, RotateCcw, Home, Volume2, VolumeX, Music } from 'lucide-react';
 import { soundManager } from '../audio/soundManager';
 
 interface PauseModalProps {
-  onResume: () => void;
-  onRestart: () => void;
-  onExitToMenu: () => void;
+  levelTitle: string;
   soundEnabled: boolean;
   musicEnabled: boolean;
+  onResume: () => void;
+  onRestart: () => void;
+  onQuitMenu: () => void;
   onToggleSound: () => void;
   onToggleMusic: () => void;
 }
 
 export const PauseModal: React.FC<PauseModalProps> = ({
-  onResume,
-  onRestart,
-  onExitToMenu,
+  levelTitle,
   soundEnabled,
   musicEnabled,
+  onResume,
+  onRestart,
+  onQuitMenu,
   onToggleSound,
   onToggleMusic,
 }) => {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md select-none animate-in fade-in duration-200">
-      <div className="w-full max-w-sm p-6 rounded-3xl bg-slate-900 border border-slate-700/80 shadow-2xl flex flex-col items-center text-center">
-        <h2 className="text-2xl font-black text-white font-display mb-1">
-          GAME PAUSED
-        </h2>
-        <p className="text-xs text-slate-400 mb-6">
-          Take a breath or tweak your settings
-        </p>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 p-4">
+      <div className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-950 p-6 shadow-2xl">
+        <div className="text-xs font-bold uppercase tracking-widest text-sky-400">Paused</div>
+        <h2 className="mt-1 text-xl font-black text-white">{levelTitle}</h2>
 
-        {/* Action Buttons */}
-        <div className="space-y-2.5 w-full mb-6">
+        <div className="mt-5 flex flex-col gap-2.5">
           <button
-            onClick={onResume}
-            className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white font-black text-sm shadow-lg shadow-cyan-500/25 transition active:scale-95 font-display"
+            onClick={() => {
+              soundManager.playClick();
+              onResume();
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-3 text-sm font-black text-slate-950 hover:bg-sky-400"
           >
-            <Play className="w-4 h-4 fill-white" />
-            <span>RESUME</span>
+            <Play className="h-4 w-4 fill-current" />
+            <span>Resume Game</span>
           </button>
 
           <button
-            onClick={onRestart}
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs transition active:scale-95 border border-slate-700"
+            onClick={() => {
+              soundManager.playClick();
+              onRestart();
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-800"
           >
-            <RotateCcw className="w-4 h-4" />
-            <span>Restart Stage</span>
+            <RotateCcw className="h-4 w-4" />
+            <span>Restart Stage (R)</span>
           </button>
 
-          <button
-            onClick={onExitToMenu}
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white font-bold text-xs transition active:scale-95 border border-slate-700/80"
-          >
-            <Home className="w-4 h-4" />
-            <span>Return to Main Menu</span>
-          </button>
-        </div>
-
-        {/* Audio Toggles */}
-        <div className="flex items-center justify-between w-full p-3 rounded-2xl bg-slate-800/60 border border-slate-700/60 text-xs text-slate-300">
-          <span>Audio Settings</span>
-          <div className="flex items-center gap-2">
+          <div className="grid grid-cols-2 gap-2.5">
             <button
               onClick={onToggleSound}
-              className={`p-2 rounded-xl border transition active:scale-95 ${
-                soundEnabled
-                  ? 'bg-slate-700 text-cyan-400 border-slate-600'
-                  : 'bg-slate-900 text-slate-500 border-slate-800'
-              }`}
-              title="Toggle Sound Effects"
+              className="flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
             >
-              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+              {soundEnabled ? <Volume2 className="h-4 w-4 text-sky-400" /> : <VolumeX className="h-4 w-4 text-slate-500" />}
+              <span>{soundEnabled ? 'SFX On' : 'SFX Off'}</span>
             </button>
             <button
               onClick={onToggleMusic}
-              className={`p-2 rounded-xl border transition active:scale-95 ${
-                musicEnabled
-                  ? 'bg-slate-700 text-pink-400 border-slate-600'
-                  : 'bg-slate-900 text-slate-500 border-slate-800'
-              }`}
-              title="Toggle Music"
+              className="flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-3 py-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
             >
-              <Sparkles className="w-4 h-4" />
+              <Music className={`h-4 w-4 ${musicEnabled ? 'text-emerald-400' : 'text-slate-500'}`} />
+              <span>{musicEnabled ? 'Music On' : 'Music Off'}</span>
             </button>
           </div>
+
+          <button
+            onClick={() => {
+              soundManager.playClick();
+              onQuitMenu();
+            }}
+            className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-rose-300 hover:bg-slate-800"
+          >
+            <Home className="h-4 w-4" />
+            <span>Exit to Menu</span>
+          </button>
         </div>
       </div>
     </div>

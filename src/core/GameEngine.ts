@@ -1,38 +1,47 @@
 /**
- * Blob Evolution - Core Game Engine
- * Coordinates Three.js scene, camera tracking, input handling, physics step,
- * absorption animations, ability inventory, and game event callbacks.
+ * Blob Evolution - Master 3D Game Engine Orchestrator
  */
 
 import * as THREE from 'three';
+import {
+  ActiveAbilityId,
+  EvolutionId,
+  LevelDef,
+  WorldDef,
+  WeatherInfo,
+  WeatherType,
+} from '../types/game';
 import { BlobActor } from './BlobActor';
 import { PhysicsEngine } from './PhysicsEngine';
 import { ObjectFactory } from './ObjectFactory';
 import { WorldEnvironment } from './WorldEnvironment';
 import { ParticleSystemEngine } from './ParticleSystemEngine';
 import { WeatherManager } from './WeatherManager';
-import { BossActor } from './BossActor';
-import { BossDef } from '../data/bosses';
-import { LevelEditor } from './LevelEditor';
-import { EndlessRunnerMode } from '../gameplay/EndlessRunnerMode';
-import { LevelDef, WorldDef, ActiveAbilityId, EvolutionId, CombinationId, WeatherInfo } from '../types/game';
-import { EVOLUTIONS, COMBINATIONS, findCombination } from '../data/evolutions';
+import { EnemyManager } from './EnemyManager';
+import { BossFightController, BossHudStatus } from './BossFightController';
+import { LevelEditor, EditorTool } from './LevelEditor';
+import { detectSoftwareWebGL, scheduleNextTick, disposeObject3D } from './RendererHelpers';
+import { materialLibrary } from './MaterialLibrary';
+import { getAbilityMeta, findCombination } from '../data/evolutions';
+import { findLegendaryFromUnlocked, findTriFusionFromUnlocked } from '../data/legendaryEvolutions';
+import { BOSSES, buildBossArenaLevel } from '../data/bosses';
+import { GhostRecorder } from '../gameplay/GhostRecorder';
+import { EndlessRunnerMode, EndlessSegment } from '../gameplay/EndlessRunnerMode';
+import { DailyMutator } from '../gameplay/DailyChallengeManager';
 import { soundManager } from '../audio/soundManager';
 import { advancedMusicSynth } from '../audio/advancedMusicSynth';
 
-// Module-scope reusable math helpers (Zero GC in render loop)
-const _camTarget = new THREE.Vector3();
-const _camPos = new THREE.Vector3();
-const _vec3 = new THREE.Vector3();
-
-export interface GameEngineCallbacks {
-  onLevelComplete: (stats: { timeTaken: number; starsEarned: number; collectedCount: number }) => void;
-  onEvolutionChanged: (abilityId: ActiveAbilityId, name: string) => void;
-  onCombinationDiscovered: (comboId: CombinationId, name: string) => void;
-  onStarCollected: (collectedCount: number, totalStars: number) => void;
-  onAbsorptionTargetChange: (target: { id: string; type: EvolutionId; name: string } | null) => void;
-  onPlayerReset: () => void;
-  onWeatherChanged?: (weather: WeatherInfo) => void;
+export interface HudSnapshot {
+  activeAbility: ActiveAbilityId;
+  unlockedAbilities: ActiveAbilityId[];
+  absorbedCount: number;
+  starsCollected: number;
+  totalStars: number;
+  elapsedTime: number;
+  nearAbsorbableName: string | null;
+  nearAbsorbableId: string | null;
+  weather: WeatherInfo;
+  isSquishySurface: boolean;
 }
 
 export class GameEngine {
@@ -40,650 +49,1023 @@ export class GameEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private environment: WorldEnvironment;
-  public weather: WeatherManager;
-  private blob: BlobActor;
+  private isSoftwareGl: boolean;
+
+  private worldEnv: WorldEnvironment;
+  private particles: ParticleSystemEngine;
+  private weather: WeatherManager;
+  private enemyManager: EnemyManager;
+  private ghostRecorder: GhostRecorder;
   public physics: PhysicsEngine;
-  public particles: ParticleSystemEngine;
-  private callbacks: GameEngineCallbacks;
+  public blobActor: BlobActor;
 
-  // Level entities
-  public currentLevel: LevelDef | null = null;
-  public currentWorld: WorldDef | null = null;
   private levelGroup: THREE.Group;
-  private absorbableMeshes: Map<string, THREE.Group> = new Map();
-  private starMeshes: Map<string, THREE.Group> = new Map();
-  private doorMeshes: Map<string, THREE.Mesh> = new Map();
-  private mechanismGroups: Map<string, THREE.Group> = new Map();
-  private destructibleGroups: Map<string, THREE.Group> = new Map();
-  private portalMesh: THREE.Group | null = null;
+  private platformGroups: Map<string, THREE.Group> = new Map();
+  private absorbableMeshes: Map<string, { id: string; type: EvolutionId; group: THREE.Group; collected: boolean }> = new Map();
+  private starMeshes: Map<string, { id: string; group: THREE.Group; collected: boolean }> = new Map();
+  private doorMeshes: THREE.Mesh[] = [];
+  private destructibleGroups: THREE.Group[] = [];
+  private mechanismGroups: THREE.Group[] = [];
+  private portalGroup: THREE.Group | null = null;
 
-  // Boss & Modes
-  public activeBoss: BossActor | null = null;
-  public isBossFight: boolean = false;
-  public endlessRunner: EndlessRunnerMode | null = null;
-  public isEndlessMode: boolean = false;
+  private endlessSegmentGroups: Map<string, THREE.Group> = new Map();
+  public endlessMode: EndlessRunnerMode | null = null;
+  public isEndlessActive = false;
+
+  public bossController: BossFightController | null = null;
   public levelEditor: LevelEditor | null = null;
-  public isEditorMode: boolean = false;
+  public isEditorActive = false;
 
-  // Absorption animation state
-  private activeAbsorbingObject: { mesh: THREE.Group; type: EvolutionId; id: string; progress: number } | null = null;
-
-  // Ability inventory
-  public unlockedAbilities: ActiveAbilityId[] = ['normal'];
-  public currentAbilityIndex: number = 0;
-
-  // Level session stats
-  public levelTimer: number = 0;
-  public collectedStars: Set<string> = new Set();
-  public isPaused: boolean = false;
-  public isLevelFinished: boolean = false;
+  private currentLevel: LevelDef | null = null;
+  private currentWorld: WorldDef | null = null;
+  private activeAbility: ActiveAbilityId = 'normal';
+  private unlockedAbilities: ActiveAbilityId[] = ['normal'];
+  private absorbedRawTypes: EvolutionId[] = [];
+  private starsCollected = 0;
+  private elapsedTime = 0;
+  private levelAnimTime = 0;
+  private isPaused = true;
+  private isSandbox = false;
+  private isLevelWon = false;
+  private reportedTenSecGlide = false;
+  private activeDailyMutator: DailyMutator | null = null;
+  private trailTimer = 0;
+  private uiSyncTimer = 0;
+  private hitCooldown = 0;
 
   // Input state
-  private keys: Record<string, boolean> = {};
-  public virtualJoystick: { x: number; y: number } = { x: 0, y: 0 };
-  public virtualJump: boolean = false;
-  public virtualAbsorb: boolean = false;
+  private keys: Set<string> = new Set();
+  private touchMove = { x: 0, z: 0 };
+  private isTouchJumpHeld = false;
+  private cameraOffset = new THREE.Vector3(0, 10.5, 14.5);
+  private cameraTarget = new THREE.Vector3();
+  private desiredCamPos = new THREE.Vector3();
 
-  // Render loop control
-  private frameId: number = 0;
-  private lastTime: number = 0;
-  public isSoftwareGl: boolean = false;
+  // Editor orbit controls
+  private edOrbitYaw = 0;
+  private edOrbitPitch = 0.72;
+  private edOrbitDist = 28;
+  private edFocus = new THREE.Vector3(0, 0, 0);
+  private isDraggingEditor = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
 
-  constructor(container: HTMLElement, callbacks: GameEngineCallbacks) {
+  private tickHandle: { rafId: number; timerId: number | null } | null = null;
+  private lastTimestamp = 0;
+  private disposed = false;
+
+  // Callbacks to React
+  public onHudUpdate?: (snap: HudSnapshot) => void;
+  public onAbilityChanged?: (ability: ActiveAbilityId, unlocked: ActiveAbilityId[], isNewDiscovery: boolean, tier?: string) => void;
+  public onLevelComplete?: (stars: number, timeTaken: number) => void;
+  public onPauseRequested?: () => void;
+  public onDestructibleBroken?: (destId: string, type: string) => void;
+  public onEnemyDefeated?: (count: number) => void;
+  public onTenSecondGlide?: () => void;
+  public onBossStatus?: (status: BossHudStatus) => void;
+  public onBossDefeated?: (bossId: string, timeTaken: number) => void;
+  public onEndlessUpdate?: (distance: number, score: number, combo: number, isOver: boolean, highScore: number) => void;
+
+  constructor(container: HTMLElement) {
     this.container = container;
-    this.callbacks = callbacks;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.isSoftwareGl = detectSoftwareWebGL();
 
-    // Detect software WebGL
-    this.isSoftwareGl = (() => {
-      const gl = document.createElement('canvas').getContext('webgl2');
-      if (!gl) return true;
-      const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-      const gpu = String(gl.getParameter(param));
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    })();
-
-    // 1. Initialize Renderer
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isSoftwareGl ? 1 : 2));
+    this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.setSize(this.container.clientWidth, this.container.clientHeight);
-    this.container.appendChild(this.renderer.domElement);
+    container.appendChild(this.renderer.domElement);
 
-    // 2. Scene & Camera
+    ObjectFactory.configure(this.isSoftwareGl);
+
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(50, this.container.clientWidth / this.container.clientHeight, 0.1, 200);
+    this.scene.background = new THREE.Color(0x0f172a);
 
-    // 3. Environment & Lights
-    this.environment = new WorldEnvironment(this.scene, this.renderer, this.isSoftwareGl);
-    this.weather = new WeatherManager(this.scene);
-    this.weather.onWeatherChange = (w) => {
-      this.callbacks.onWeatherChanged?.(w);
-    };
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    this.camera = new THREE.PerspectiveCamera(54, w / h, 0.2, 240);
+    this.camera.position.set(0, 12, 18);
 
-    // 4. Actor & Physics
-    this.blob = new BlobActor();
-    this.scene.add(this.blob.group);
-    this.physics = new PhysicsEngine();
+    this.worldEnv = new WorldEnvironment(this.scene, this.renderer, this.isSoftwareGl);
     this.particles = new ParticleSystemEngine(this.scene);
+    this.weather = new WeatherManager(this.scene);
+    this.enemyManager = new EnemyManager(this.scene, this.particles);
+    this.ghostRecorder = new GhostRecorder(this.scene);
+    this.physics = new PhysicsEngine();
+    this.blobActor = new BlobActor(this.isSoftwareGl);
+    this.scene.add(this.blobActor.group);
 
-    // 5. Level container
     this.levelGroup = new THREE.Group();
     this.scene.add(this.levelGroup);
 
-    // Event listeners
-    this.setupInputs();
-    window.addEventListener('resize', this.onResize);
-
-    // Start loop
-    this.lastTime = performance.now();
-    this.tick = this.tick.bind(this);
-    this.frameId = requestAnimationFrame(this.tick);
+    this.bindEvents();
+    this.lastTimestamp = performance.now();
+    this.scheduleLoop();
   }
 
-  // --- Input Management ---
-
-  private setupInputs() {
-    window.addEventListener('keydown', (e) => {
-      this.keys[e.code] = true;
-
-      // Jump
-      if (e.code === 'Space') {
-        e.preventDefault();
-        this.physics.requestJump();
-        this.blob.triggerStretch(1.35);
-        soundManager.playJump(this.blob.currentAbility);
-      }
-
-      // Absorb
-      if (e.code === 'KeyE') {
-        this.tryAbsorbNearby();
-      }
-
-      // Switch unlocked abilities
-      if (e.code === 'KeyQ') {
-        this.cycleAbility();
-      }
-
-      // Reset level
-      if (e.code === 'KeyR') {
-        this.restartLevel();
-      }
-    });
-
-    window.addEventListener('keyup', (e) => {
-      this.keys[e.code] = false;
-    });
-  }
-
-  public cycleAbility() {
-    if (this.unlockedAbilities.length <= 1) return;
-    this.currentAbilityIndex = (this.currentAbilityIndex + 1) % this.unlockedAbilities.length;
-    const nextAbility = this.unlockedAbilities[this.currentAbilityIndex];
-    this.setAbility(nextAbility);
-    soundManager.playClick();
-  }
-
-  public setAbility(abilityId: ActiveAbilityId) {
-    this.blob.updateEvolutionVisuals(abilityId);
-    const def = abilityId in COMBINATIONS ? COMBINATIONS[abilityId as CombinationId] : EVOLUTIONS[abilityId as EvolutionId];
-    this.callbacks.onEvolutionChanged(abilityId, def?.name || 'Blob');
-  }
-
-  public tryAbsorbNearby() {
-    if (!this.currentLevel || this.activeAbsorbingObject) return;
-
-    let closestDistSq = Infinity;
-    let closestItem: { id: string; type: EvolutionId; mesh: THREE.Group } | null = null;
-
-    for (const [id, mesh] of this.absorbableMeshes.entries()) {
-      if (!mesh.visible) continue;
-      const distSq = mesh.position.distanceToSquared(this.physics.position);
-      if (distSq < 18.0 && distSq < closestDistSq) {
-        closestDistSq = distSq;
-        closestItem = { id, type: mesh.userData.type, mesh };
-      }
-    }
-
-    if (closestItem) {
-      // Start absorption tractor beam animation
-      this.activeAbsorbingObject = {
-        mesh: closestItem.mesh,
-        type: closestItem.type,
-        id: closestItem.id,
-        progress: 0,
-      };
-      soundManager.playAbsorb();
-    }
-  }
-
-  // --- Level Loading ---
-
-  public loadLevel(world: WorldDef, level: LevelDef) {
-    this.currentWorld = world;
-    this.currentLevel = level;
-    this.isLevelFinished = false;
-    this.levelTimer = 0;
-    this.collectedStars.clear();
-    this.activeAbsorbingObject = null;
-
-    // Reset abilities to standard normal + any previously unlocked in this level
-    this.unlockedAbilities = ['normal'];
-    this.currentAbilityIndex = 0;
-    this.setAbility('normal');
-
-    // Clear level meshes
-    while (this.levelGroup.children.length > 0) {
-      this.levelGroup.remove(this.levelGroup.children[0]);
-    }
-    this.absorbableMeshes.clear();
-    this.starMeshes.clear();
-    this.doorMeshes.clear();
-    this.mechanismGroups.clear();
-    this.destructibleGroups.clear();
-
-    // 1. Apply world theme environment (fog, scenery, lighting)
-    this.environment.applyWorldTheme(world);
-    soundManager.startAmbientMusic(world.id);
-    this.weather.setWorld(world);
-    this.callbacks.onWeatherChanged?.(this.weather.currentWeather);
-
-    // 2. Build platforms
-    for (const plat of level.platforms) {
-      const platMesh = ObjectFactory.createPlatformMesh(plat);
-      this.levelGroup.add(platMesh);
-    }
-
-    // 3. Build absorbables
-    for (const abs of level.absorbables) {
-      const mesh = ObjectFactory.createAbsorbableMesh(abs.type);
-      mesh.position.set(abs.position.x, abs.position.y, abs.position.z);
-      if (abs.scale) mesh.scale.setScalar(abs.scale);
-      this.absorbableMeshes.set(abs.id, mesh);
-      this.levelGroup.add(mesh);
-    }
-
-    // 4. Build star collectibles
-    for (const star of level.stars) {
-      const starMesh = ObjectFactory.createStarCollectible();
-      starMesh.position.set(star.position.x, star.position.y, star.position.z);
-      this.starMeshes.set(star.id, starMesh);
-      this.levelGroup.add(starMesh);
-    }
-
-    // 5. Build mechanisms
-    if (level.mechanisms) {
-      for (const mech of level.mechanisms) {
-        const mechGroup = ObjectFactory.createMechanismMesh(mech);
-        mechGroup.position.set(mech.position.x, mech.position.y, mech.position.z);
-        this.mechanismGroups.set(mech.id, mechGroup);
-        this.levelGroup.add(mechGroup);
-      }
-    }
-
-    // 6. Build doors
-    if (level.doors) {
-      for (const door of level.doors) {
-        const doorMesh = ObjectFactory.createDoorMesh(door);
-        this.doorMeshes.set(door.id, doorMesh);
-        this.levelGroup.add(doorMesh);
-      }
-    }
-
-    // 7. Build destructibles
-    if (level.destructibles) {
-      for (const dest of level.destructibles) {
-        const destGroup = ObjectFactory.createDestructibleMesh(dest);
-        destGroup.position.set(dest.position.x, dest.position.y, dest.position.z);
-        this.destructibleGroups.set(dest.id, destGroup);
-        this.levelGroup.add(destGroup);
-      }
-    }
-
-    // 8. Build Portal
-    this.portalMesh = ObjectFactory.createPortal();
-    this.portalMesh.position.set(level.portalPosition.x, level.portalPosition.y, level.portalPosition.z);
-    this.levelGroup.add(this.portalMesh);
-
-    // Reset physics actor to start
-    this.physics.reset(level.playerStart);
-    this.blob.group.position.copy(this.physics.position);
-
-    // Initial camera position
-    this.camera.position.set(level.playerStart.x, level.playerStart.y + 7, level.playerStart.z + 12);
-    this.camera.lookAt(level.playerStart.x, level.playerStart.y, level.playerStart.z);
-  }
-
-  public restartLevel() {
-    if (!this.currentWorld || !this.currentLevel) return;
-    this.loadLevel(this.currentWorld, this.currentLevel);
-    this.callbacks.onPlayerReset();
-  }
-
-  // --- Game Loop Step ---
-
-  private tick(now: number) {
-    this.frameId = requestAnimationFrame(this.tick);
-
-    const delta = Math.min((now - this.lastTime) * 0.001, 0.05); // Cap delta to prevent tunneling
-    this.lastTime = now;
-
-    if (this.isPaused || !this.currentLevel || this.isLevelFinished) {
+  private scheduleLoop() {
+    if (this.disposed) return;
+    this.tickHandle = scheduleNextTick(this.isSoftwareGl, (now) => {
+      if (this.disposed) return;
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTimestamp) / 1000));
+      this.lastTimestamp = now;
+      this.update(dt);
       this.renderer.render(this.scene, this.camera);
+      this.scheduleLoop();
+    });
+  }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+    const code = e.code;
+    this.keys.add(code);
+
+    if (this.isEditorActive) return;
+
+    if (code === 'Space') {
+      e.preventDefault();
+      if (!this.isPaused && !this.isLevelWon) {
+        this.physics.requestJump();
+        if (this.physics.isGrounded) {
+          soundManager.playJump(this.activeAbility);
+          this.blobActor.triggerSquash(0.35);
+        }
+      }
+    } else if (code === 'KeyE') {
+      if (!this.isPaused && !this.isLevelWon) this.tryAbsorbNearest();
+    } else if (code === 'KeyQ') {
+      if (!this.isPaused && !this.isLevelWon) this.cycleUnlockedAbility();
+    } else if (code === 'KeyR') {
+      if (!this.isPaused && this.currentLevel && !this.isEndlessActive) {
+        this.restartCurrentLevel();
+      }
+    } else if (code === 'Escape') {
+      if (!this.isEditorActive && this.currentLevel) {
+        this.onPauseRequested?.();
+      }
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+  };
+
+  private onResize = () => {
+    if (!this.container || this.disposed) return;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / Math.max(1, h);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private onEditorPointerMove = (e: PointerEvent) => {
+    if (!this.isEditorActive || !this.levelEditor) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (this.isDraggingEditor) {
+      const dx = e.clientX - this.lastPointerX;
+      const dy = e.clientY - this.lastPointerY;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.edOrbitYaw -= dx * 0.008;
+      this.edOrbitPitch = THREE.MathUtils.clamp(this.edOrbitPitch + dy * 0.008, 0.25, 1.45);
       return;
     }
+    this.levelEditor.updateCursor(e.clientX, e.clientY, rect);
+  };
 
-    this.levelTimer += delta;
-
-    // 1. Gather input vector
-    let inX = 0;
-    let inZ = 0;
-    if (this.keys['KeyA'] || this.keys['ArrowLeft']) inX -= 1;
-    if (this.keys['KeyD'] || this.keys['ArrowRight']) inX += 1;
-    if (this.keys['KeyW'] || this.keys['ArrowUp']) inZ -= 1;
-    if (this.keys['KeyS'] || this.keys['ArrowDown']) inZ += 1;
-
-    // Virtual joystick input
-    if (Math.abs(this.virtualJoystick.x) > 0.1) inX = this.virtualJoystick.x;
-    if (Math.abs(this.virtualJoystick.y) > 0.1) inZ = this.virtualJoystick.y;
-
-    // Normalize diagonal input
-    const len = Math.hypot(inX, inZ);
-    if (len > 1.0) {
-      inX /= len;
-      inZ /= len;
+  private onEditorPointerDown = (e: PointerEvent) => {
+    if (!this.isEditorActive || !this.levelEditor) return;
+    if (e.button === 2 || e.shiftKey) {
+      this.isDraggingEditor = true;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      return;
     }
-
-    // Jump state
-    const isJumpHeld = this.keys['Space'] || this.virtualJump;
-
-    // Active physics modifiers
-    const activeMod = this.blob.currentAbility in COMBINATIONS
-      ? COMBINATIONS[this.blob.currentAbility as CombinationId].modifiers
-      : EVOLUTIONS[this.blob.currentAbility as EvolutionId].modifiers;
-
-    // Update dynamic weather and wind currents
-    this.weather.update(delta, this.physics.position);
-
-    // 2. Step physics
-    const wasGrounded = this.physics.isGrounded;
-    const colResult = this.physics.step(
-      delta,
-      { x: inX, z: inZ },
-      isJumpHeld,
-      activeMod,
-      this.currentLevel,
-      Array.from(this.doorMeshes.values()),
-      Array.from(this.destructibleGroups.values()),
-      Array.from(this.mechanismGroups.values()),
-      (mechId) => this.handleMechanismTrigger(mechId),
-      (destId) => this.handleDestructibleBroken(destId),
-      this.weather.windForce
-    );
-
-    // Land impact trigger
-    if (!wasGrounded && colResult.isGrounded) {
-      if (colResult.isSquishy) {
-        this.blob.triggerSquash(0.32); // Deep elastic recoil deformation
-        soundManager.playBounce();
-        this.particles.emitBurst(this.physics.position, 0xd946ef, 20);
-      } else {
-        this.blob.triggerSquash(0.68);
-        soundManager.playLand(Math.abs(this.physics.velocity.y), this.blob.currentAbility);
-        if (this.blob.currentAbility === 'titan_smash' || this.blob.currentAbility === 'metal') {
-          this.particles.spawnShockwave(this.physics.position, 0xf59e0b, 5.0);
-        }
-      }
+    if (e.button === 0) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.levelEditor.updateCursor(e.clientX, e.clientY, rect);
+      this.levelEditor.placeAtCursor();
+      soundManager.playClick();
     }
+  };
 
-    // Hazard reset
-    if (colResult.onHazard || this.physics.position.y < -12) {
-      this.physics.reset(this.currentLevel.playerStart);
-      soundManager.playLand(2, 'metal');
-      this.blob.triggerSquash(0.5);
-      this.particles.emitBurst(this.physics.position, 0xf43f5e, 25);
-    }
+  private onEditorPointerUp = () => {
+    this.isDraggingEditor = false;
+  };
 
-    // Update blob visual position and procedural deformation
-    this.blob.group.position.copy(this.physics.position);
-    this.blob.update(delta, this.physics.velocity, colResult.isGrounded);
+  private onEditorWheel = (e: WheelEvent) => {
+    if (!this.isEditorActive) return;
+    e.preventDefault();
+    this.edOrbitDist = THREE.MathUtils.clamp(this.edOrbitDist + e.deltaY * 0.02, 12, 65);
+  };
 
-    // Trail particles when moving at high speeds
-    if (this.physics.velocity.lengthSq() > 10.0) {
-      this.particles.emitTrail(this.physics.position, 0x38bdf8);
-    }
+  private onContextMenu = (e: MouseEvent) => {
+    if (this.isEditorActive) e.preventDefault();
+  };
 
-    // 3. Smooth Camera Tracking
-    _camTarget.set(this.physics.position.x, this.physics.position.y + 1.2, this.physics.position.z);
-    _camPos.set(this.physics.position.x, this.physics.position.y + 8.5, this.physics.position.z + 14.0);
-
-    this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camPos.x, 8.0, delta);
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camPos.y, 8.0, delta);
-    this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camPos.z, 8.0, delta);
-    this.camera.lookAt(_camTarget);
-
-    // 4. Update Absorbables & Check nearby target
-    let nearestTarget: { id: string; type: EvolutionId; name: string } | null = null;
-    let nearestDistSq = Infinity;
-
-    for (const [id, mesh] of this.absorbableMeshes.entries()) {
-      if (!mesh.visible) continue;
-      const core = mesh.getObjectByName('itemCore');
-      if (core) {
-        core.rotation.y += delta * 1.5;
-        core.position.y = Math.sin(now * 0.003 + mesh.userData.bobOffset) * 0.15;
-      }
-      const distSq = mesh.position.distanceToSquared(this.physics.position);
-      if (distSq < 16.0 && distSq < nearestDistSq) {
-        nearestDistSq = distSq;
-        nearestTarget = {
-          id,
-          type: mesh.userData.type,
-          name: EVOLUTIONS[mesh.userData.type as EvolutionId]?.name || 'Unknown',
-        };
-      }
-    }
-    this.callbacks.onAbsorptionTargetChange(nearestTarget);
-
-    // 5. Handle Active Absorption Animation
-    if (this.activeAbsorbingObject) {
-      this.activeAbsorbingObject.progress += delta * 3.5;
-      const { mesh, type, progress } = this.activeAbsorbingObject;
-
-      mesh.position.lerp(this.physics.position, delta * 8.0);
-      const s = Math.max(0.01, 1.0 - progress);
-      mesh.scale.set(s, s, s);
-
-      if (progress >= 1.0) {
-        mesh.visible = false;
-        this.unlockAndApplyEvolution(type);
-        this.particles.emitBurst(this.physics.position, 0x38bdf8, 35);
-        this.activeAbsorbingObject = null;
-      }
-    }
-
-    // 6. Update Star Collectibles & Check Pickups
-    for (const [id, starMesh] of this.starMeshes.entries()) {
-      if (this.collectedStars.has(id)) continue;
-
-      const star = starMesh.getObjectByName('starMesh');
-      if (star) {
-        star.rotation.y += delta * 2.5;
-        star.position.y = Math.sin(now * 0.004 + starMesh.userData.bobOffset) * 0.18;
-      }
-
-      if (activeMod.attractMetal) {
-        const distSq = starMesh.position.distanceToSquared(this.physics.position);
-        if (distSq < 36.0) {
-          starMesh.position.lerp(this.physics.position, delta * 6.0);
-        }
-      }
-
-      if (starMesh.position.distanceToSquared(this.physics.position) < 2.2) {
-        this.collectedStars.add(id);
-        starMesh.visible = false;
-        soundManager.playStarPickup();
-        this.particles.emitBurst(starMesh.position, 0xfacc15, 30);
-        this.callbacks.onStarCollected(this.collectedStars.size, this.currentLevel.stars.length);
-      }
-    }
-
-    // 7. Update Boss & Endless systems
-    if (this.isBossFight && this.activeBoss) {
-      this.activeBoss.update(delta, this.physics.position);
-    }
-
-    if (this.isEndlessMode && this.endlessRunner) {
-      this.endlessRunner.update(this.physics.position.z, delta);
-    }
-
-    // 8. Update Particle System
-    this.particles.update(delta);
-
-    // 7. Update Portal Animation & Check Level Finish
-    if (this.portalMesh) {
-      const ring = this.portalMesh.getObjectByName('portalRing');
-      const vortex = this.portalMesh.getObjectByName('portalVortex');
-      if (ring) ring.rotation.z += delta * 1.8;
-      if (vortex) vortex.rotation.z -= delta * 2.2;
-
-      // Level Complete Check
-      const portalCenter = this.portalMesh.position.clone().add(new THREE.Vector3(0, 1.2, 0));
-      if (this.physics.position.distanceToSquared(portalCenter) < 2.5) {
-        this.finishLevel();
-      }
-    }
-
-    // 8. Render Scene
-    this.renderer.render(this.scene, this.camera);
+  private bindEvents() {
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('resize', this.onResize);
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener('pointermove', this.onEditorPointerMove);
+    canvas.addEventListener('pointerdown', this.onEditorPointerDown);
+    window.addEventListener('pointerup', this.onEditorPointerUp);
+    canvas.addEventListener('wheel', this.onEditorWheel, { passive: false });
+    canvas.addEventListener('contextmenu', this.onContextMenu);
   }
 
-  private unlockAndApplyEvolution(newType: EvolutionId) {
-    soundManager.playEvolve();
-    this.blob.triggerStretch(1.5);
-
-    // Add to unlocked list if not already
-    if (!this.unlockedAbilities.includes(newType)) {
-      this.unlockedAbilities.push(newType);
-    }
-
-    // Check for possible combination evolution!
-    const otherAbilities = this.unlockedAbilities.filter((a) => a !== 'normal' && a !== newType && a in EVOLUTIONS);
-    for (const other of otherAbilities) {
-      const combo = findCombination(newType, other as EvolutionId);
-      if (combo && !this.unlockedAbilities.includes(combo.id)) {
-        this.unlockedAbilities.push(combo.id);
-        soundManager.playCombine();
-        this.callbacks.onCombinationDiscovered(combo.id, combo.name);
-        this.setAbility(combo.id);
-        this.currentAbilityIndex = this.unlockedAbilities.indexOf(combo.id);
-        return;
-      }
-    }
-
-    // Set as active ability
-    this.setAbility(newType);
-    this.currentAbilityIndex = this.unlockedAbilities.indexOf(newType);
+  public setTouchMove(x: number, z: number) {
+    this.touchMove.x = THREE.MathUtils.clamp(x, -1, 1);
+    this.touchMove.z = THREE.MathUtils.clamp(z, -1, 1);
   }
 
-  private handleMechanismTrigger(mechId: string) {
-    if (!this.currentLevel?.mechanisms) return;
-    const mech = this.currentLevel.mechanisms.find((m) => m.id === mechId);
-    if (!mech || !mech.targetMechanismId) return;
+  public setTouchJumpHeld(held: boolean) {
+    if (held && !this.isTouchJumpHeld && !this.isPaused && !this.isLevelWon) {
+      this.physics.requestJump();
+      if (this.physics.isGrounded) {
+        soundManager.playJump(this.activeAbility);
+        this.blobActor.triggerSquash(0.35);
+      }
+    }
+    this.isTouchJumpHeld = held;
+  }
 
-    const doorMesh = this.doorMeshes.get(mech.targetMechanismId);
-    if (doorMesh && !doorMesh.userData.isOpen) {
-      doorMesh.userData.isOpen = true;
-      doorMesh.position.y += 6.0; // Open door
-      soundManager.playActivate();
+  public triggerTouchAbsorb() {
+    if (!this.isPaused && !this.isLevelWon) this.tryAbsorbNearest();
+  }
+
+  public triggerTouchSwitch() {
+    if (!this.isPaused && !this.isLevelWon) this.cycleUnlockedAbility();
+  }
+
+  public setPaused(paused: boolean) {
+    this.isPaused = paused;
+  }
+
+  public setDailyMutator(mutator: DailyMutator | null) {
+    this.activeDailyMutator = mutator;
+    this.physics.activeMutator = mutator;
+    if (mutator?.forcedWeather) {
+      this.forceWeather(mutator.forcedWeather);
     }
   }
 
-  private handleDestructibleBroken(destId: string) {
-    const destGroup = this.destructibleGroups.get(destId);
-    if (destGroup) {
-      this.particles.spawnShatterDebris(destGroup.position, 'cracked_stone', 18);
-    }
+  public forceWeather(type: WeatherType) {
+    this.weather.forceWeatherType(type);
+    this.emitHud();
   }
 
-  public loadBossArena(bossDef: BossDef) {
-    this.isBossFight = true;
-    this.isEndlessMode = false;
-    this.isLevelFinished = false;
-    this.levelTimer = 0;
-    this.collectedStars.clear();
+  public refreshCosmetics() {
+    this.blobActor.refreshCosmetics();
+  }
+
+  private clearActiveSceneObjects() {
+    this.keys.clear();
+    this.touchMove = { x: 0, z: 0 };
+    this.isTouchJumpHeld = false;
 
     while (this.levelGroup.children.length > 0) {
-      this.levelGroup.remove(this.levelGroup.children[0]);
+      const child = this.levelGroup.children[0];
+      this.levelGroup.remove(child);
+      disposeObject3D(child);
     }
+    this.platformGroups.clear();
     this.absorbableMeshes.clear();
     this.starMeshes.clear();
-    this.doorMeshes.clear();
-    this.mechanismGroups.clear();
-    this.destructibleGroups.clear();
+    this.doorMeshes = [];
+    this.destructibleGroups = [];
+    this.mechanismGroups = [];
+    this.portalGroup = null;
+    this.endlessSegmentGroups.clear();
+    this.enemyManager.clear();
+    this.ghostRecorder.stopRun();
 
-    const arenaPlat = ObjectFactory.createPlatformMesh({
-      id: 'boss_arena_floor',
-      position: { x: 0, y: 0, z: 0 },
-      size: { x: bossDef.arenaSize.x, y: 1.5, z: bossDef.arenaSize.z },
-      materialType: bossDef.id === 'cryo_goliath' ? 'ice' : bossDef.id === 'ignis_rex' ? 'lava' : 'metal',
-    });
-    this.levelGroup.add(arenaPlat);
-
-    const absTypes: EvolutionId[] = bossDef.id === 'cryo_goliath'
-      ? ['fire', 'electric', 'spring', 'metal']
-      : bossDef.id === 'ignis_rex'
-      ? ['fire', 'rubber', 'metal', 'ice']
-      : ['feather', 'spring', 'magnetic', 'electric'];
-
-    absTypes.forEach((type, idx) => {
-      const a = (idx / absTypes.length) * Math.PI * 2;
-      const r = 10;
-      const mesh = ObjectFactory.createAbsorbableMesh(type);
-      mesh.position.set(Math.cos(a) * r, 1.2, Math.sin(a) * r);
-      this.absorbableMeshes.set(`boss_abs_${idx}`, mesh);
-      this.levelGroup.add(mesh);
-    });
-
-    if (this.activeBoss) {
-      this.scene.remove(this.activeBoss.group);
+    if (this.bossController) {
+      this.bossController.dispose();
+      this.bossController = null;
     }
-    this.activeBoss = new BossActor(bossDef);
-    this.activeBoss.group.position.set(0, 0, -8);
-    this.scene.add(this.activeBoss.group);
+  }
 
-    this.physics.reset({ x: 0, y: 1.5, z: 10 });
-    this.blob.group.position.copy(this.physics.position);
+  public exitEditorMode() {
+    this.isEditorActive = false;
+    if (this.levelEditor) {
+      this.levelEditor.dispose();
+      this.levelEditor = null;
+    }
+  }
 
+  public enterEditorMode(): LevelEditor {
+    this.clearActiveSceneObjects();
+    this.exitEditorMode();
+    this.isEndlessActive = false;
+    this.isSandbox = false;
+    this.isPaused = true;
+    this.isEditorActive = true;
+    this.blobActor.group.visible = false;
+    this.currentLevel = null;
+
+    this.levelEditor = new LevelEditor(this.scene, this.camera);
+    this.edFocus.set(0, 0, -2);
+    this.edOrbitYaw = 0;
+    this.edOrbitPitch = 0.72;
+    this.edOrbitDist = 28;
+    advancedMusicSynth.playSong('sandbox');
+    return this.levelEditor;
+  }
+
+  public loadLevel(level: LevelDef, world: WorldDef, options?: { sandbox?: boolean; ghost?: boolean; dailyMutator?: DailyMutator | null }) {
+    this.exitEditorMode();
+    this.clearActiveSceneObjects();
+    this.isEndlessActive = false;
+    this.endlessMode = null;
+
+    this.currentLevel = level;
+    this.currentWorld = world;
+    this.isSandbox = Boolean(options?.sandbox);
+    this.isLevelWon = false;
+    this.isPaused = false;
+    this.starsCollected = 0;
+    this.elapsedTime = 0;
+    this.levelAnimTime = 0;
+    this.reportedTenSecGlide = false;
+    this.hitCooldown = 0;
+
+    this.blobActor.group.visible = true;
+    this.worldEnv.applyWorldTheme(world);
+    this.weather.setWorld(world);
+    this.setDailyMutator(options?.dailyMutator ?? null);
+
+    // Reset abilities
+    this.absorbedRawTypes = [];
+    if (this.isSandbox) {
+      this.unlockedAbilities = ['normal', 'spring', 'metal', 'ice', 'rubber', 'electric', 'fire', 'feather', 'magnetic'];
+    } else {
+      this.unlockedAbilities = ['normal'];
+    }
+    this.activeAbility = 'normal';
+    this.blobActor.setAbility('normal');
+
+    this.physics.reset(level.playerStart);
+    this.blobActor.group.position.copy(this.physics.position);
+
+    // Build Platforms
+    for (const plat of level.platforms) {
+      const pGroup = ObjectFactory.createPlatformMesh(plat);
+      this.levelGroup.add(pGroup);
+      this.platformGroups.set(plat.id, pGroup);
+    }
+
+    // Build Absorbables
+    for (const abs of level.absorbables) {
+      const aGroup = ObjectFactory.createAbsorbableMesh(abs.type);
+      aGroup.position.set(abs.position.x, abs.position.y, abs.position.z);
+      if (abs.scale) aGroup.scale.setScalar(abs.scale);
+      this.levelGroup.add(aGroup);
+      this.absorbableMeshes.set(abs.id, { id: abs.id, type: abs.type, group: aGroup, collected: false });
+    }
+
+    // Build Mechanisms
+    for (const mech of level.mechanisms || []) {
+      const mGroup = ObjectFactory.createMechanismMesh(mech);
+      mGroup.position.set(mech.position.x, mech.position.y, mech.position.z);
+      this.levelGroup.add(mGroup);
+      this.mechanismGroups.push(mGroup);
+    }
+
+    // Build Destructibles
+    for (const dest of level.destructibles || []) {
+      const dGroup = ObjectFactory.createDestructibleMesh(dest);
+      dGroup.position.set(dest.position.x, dest.position.y, dest.position.z);
+      this.levelGroup.add(dGroup);
+      this.destructibleGroups.push(dGroup);
+    }
+
+    // Build Doors
+    for (const door of level.doors || []) {
+      const dMesh = ObjectFactory.createDoorMesh(door);
+      this.levelGroup.add(dMesh);
+      this.doorMeshes.push(dMesh);
+    }
+
+    // Build Stars
+    for (const star of level.stars) {
+      const sGroup = ObjectFactory.createStarCollectible();
+      sGroup.position.set(star.position.x, star.position.y, star.position.z);
+      this.levelGroup.add(sGroup);
+      this.starMeshes.set(star.id, { id: star.id, group: sGroup, collected: false });
+    }
+
+    // Build Portal
+    if (!level.isBossArena && level.portalPosition.y > -100) {
+      this.portalGroup = ObjectFactory.createPortal();
+      this.portalGroup.position.set(level.portalPosition.x, level.portalPosition.y, level.portalPosition.z);
+      this.levelGroup.add(this.portalGroup);
+    }
+
+    // Enemies
+    this.enemyManager.loadEnemies(level.enemies);
+
+    // Ghost Speedrun
+    if (options?.ghost !== false && !this.isSandbox && !level.isBossArena) {
+      this.ghostRecorder.startRun(level.id);
+    }
+
+    advancedMusicSynth.playSong(this.isSandbox ? 'sandbox' : (world.theme as never));
+    this.emitHud();
+  }
+
+  public enterSandboxMode(world: WorldDef, templateLevel: LevelDef) {
+    this.loadLevel(templateLevel, world, { sandbox: true, ghost: false });
+  }
+
+  public startBossBattle(bossId: string, world: WorldDef) {
+    const bossDef = BOSSES[bossId];
+    if (!bossDef) return;
+    const arenaLevel = buildBossArenaLevel(bossDef);
+    this.loadLevel(arenaLevel, world, { sandbox: false, ghost: false });
+
+    this.bossController = new BossFightController(this.scene, bossDef, this.particles);
+    this.bossController.onStatusChange = (status) => this.onBossStatus?.(status);
+    this.bossController.onBossDefeated = (id) => {
+      this.isLevelWon = true;
+      this.isPaused = true;
+      this.onBossDefeated?.(id, this.elapsedTime);
+    };
+    this.bossController.onPlayerHit = (kx, kz) => {
+      if (this.hitCooldown > 0) return;
+      this.hitCooldown = 0.85;
+      this.physics.velocity.set(kx, 9.5, kz);
+      this.blobActor.triggerSquash(0.65);
+      soundManager.playEnemyHit();
+      this.particles.emitBurst(this.physics.position, 0xef4444, 18, 6.0);
+    };
+    this.bossController.onStatusChange?.({
+      name: bossDef.name,
+      title: bossDef.title,
+      currentHealth: bossDef.maxHealth,
+      maxHealth: bossDef.maxHealth,
+      phase: 1,
+      state: 'idle',
+      activeAttackName: 'Awakening',
+      hint: bossDef.weaknessHint,
+    });
     advancedMusicSynth.playSong('boss');
   }
 
-  public startEndlessMode() {
-    this.isEndlessMode = true;
-    this.isBossFight = false;
-    this.isLevelFinished = false;
+  public startEndlessMode(world: WorldDef) {
+    this.exitEditorMode();
+    this.clearActiveSceneObjects();
+    this.isEndlessActive = true;
+    this.isSandbox = false;
+    this.isLevelWon = false;
+    this.isPaused = false;
+    this.elapsedTime = 0;
+    this.levelAnimTime = 0;
+    this.starsCollected = 0;
+    this.unlockedAbilities = ['normal'];
+    this.absorbedRawTypes = [];
+    this.activeAbility = 'normal';
+    this.blobActor.group.visible = true;
+    this.blobActor.setAbility('normal');
 
-    if (!this.endlessRunner) {
-      this.endlessRunner = new EndlessRunnerMode();
-    } else {
-      this.endlessRunner.reset();
+    this.endlessMode = new EndlessRunnerMode();
+    this.currentWorld = world;
+    this.worldEnv.applyWorldTheme(world);
+    this.weather.setWorld(world);
+    this.physics.activeMutator = null;
+
+    for (const seg of this.endlessMode.activeSegments) {
+      this.mountEndlessSegment(seg);
     }
 
-    const endlessLevel = this.endlessRunner.compileToLevelDef();
-    if (this.currentWorld) {
-      this.loadLevel(this.currentWorld, endlessLevel);
-    }
+    const compiled = this.endlessMode.compileToLevelDef();
+    this.currentLevel = compiled;
+    this.physics.reset(compiled.playerStart);
+    this.blobActor.group.position.copy(this.physics.position);
+
     advancedMusicSynth.playSong('endless');
+    this.emitHud();
   }
 
-  public requestJump() {
-    this.physics.requestJump();
-    this.blob.triggerStretch(1.35);
+  private mountEndlessSegment(seg: EndlessSegment) {
+    const segGroup = new THREE.Group();
+    segGroup.name = seg.id;
+
+    for (const plat of seg.platforms) {
+      const p = ObjectFactory.createPlatformMesh(plat);
+      segGroup.add(p);
+      this.platformGroups.set(plat.id, p);
+    }
+    for (const abs of seg.absorbables) {
+      const a = ObjectFactory.createAbsorbableMesh(abs.type);
+      a.position.set(abs.position.x, abs.position.y, abs.position.z);
+      segGroup.add(a);
+      this.absorbableMeshes.set(abs.id, { id: abs.id, type: abs.type, group: a, collected: false });
+    }
+    for (const star of seg.stars) {
+      const s = ObjectFactory.createStarCollectible();
+      s.position.set(star.position.x, star.position.y, star.position.z);
+      segGroup.add(s);
+      this.starMeshes.set(star.id, { id: star.id, group: s, collected: false });
+    }
+    for (const dest of seg.destructibles) {
+      const d = ObjectFactory.createDestructibleMesh(dest);
+      d.position.set(dest.position.x, dest.position.y, dest.position.z);
+      segGroup.add(d);
+      this.destructibleGroups.push(d);
+    }
+    for (const mech of seg.mechanisms) {
+      const m = ObjectFactory.createMechanismMesh(mech);
+      m.position.set(mech.position.x, mech.position.y, mech.position.z);
+      segGroup.add(m);
+      this.mechanismGroups.push(m);
+    }
+
+    this.levelGroup.add(segGroup);
+    this.endlessSegmentGroups.set(seg.id, segGroup);
   }
 
-  private finishLevel() {
-    if (this.isLevelFinished || !this.currentLevel) return;
-    this.isLevelFinished = true;
+  private unmountEndlessSegment(seg: EndlessSegment) {
+    const g = this.endlessSegmentGroups.get(seg.id);
+    if (g) {
+      this.levelGroup.remove(g);
+      disposeObject3D(g);
+      this.endlessSegmentGroups.delete(seg.id);
+    }
+    seg.platforms.forEach((p) => this.platformGroups.delete(p.id));
+    seg.absorbables.forEach((a) => this.absorbableMeshes.delete(a.id));
+    seg.stars.forEach((s) => this.starMeshes.delete(s.id));
+    const destIds = new Set(seg.destructibles.map((d) => d.id));
+    this.destructibleGroups = this.destructibleGroups.filter((dg) => !destIds.has(dg.userData.id));
+    const mechIds = new Set(seg.mechanisms.map((m) => m.id));
+    this.mechanismGroups = this.mechanismGroups.filter((mg) => !mechIds.has(mg.userData.id));
+  }
 
-    soundManager.playVictory();
+  public restartCurrentLevel() {
+    if (this.isEndlessActive && this.currentWorld) {
+      this.startEndlessMode(this.currentWorld);
+      return;
+    }
+    if (this.currentLevel && this.currentWorld) {
+      if (this.bossController) {
+        const bId = this.bossController.bossDef.id;
+        this.startBossBattle(bId, this.currentWorld);
+      } else {
+        this.loadLevel(this.currentLevel, this.currentWorld, {
+          sandbox: this.isSandbox,
+          dailyMutator: this.activeDailyMutator,
+        });
+      }
+    }
+  }
 
-    // Calculate stars: 1 for finish, 1 for all star fragments, 1 for beating par time
-    let starsEarned = 1;
-    if (this.collectedStars.size >= this.currentLevel.stars.length) starsEarned++;
-    if (this.levelTimer <= this.currentLevel.timePar) starsEarned++;
+  public grantAbility(ability: ActiveAbilityId) {
+    if (!this.unlockedAbilities.includes(ability)) {
+      this.unlockedAbilities.push(ability);
+    }
+    this.activeAbility = ability;
+    this.blobActor.setAbility(ability);
+    this.blobActor.triggerAbsorbPulse();
+    const meta = getAbilityMeta(ability);
+    this.particles.emitBurst(this.physics.position, new THREE.Color(meta.color).getHex(), 28, 7.0);
+    soundManager.playEvolve();
+    this.onAbilityChanged?.(ability, [...this.unlockedAbilities], false, meta.tier);
+    this.emitHud();
+  }
 
-    this.callbacks.onLevelComplete({
-      timeTaken: Math.round(this.levelTimer * 10) / 10,
-      starsEarned,
-      collectedCount: this.collectedStars.size,
+  private findNearestAbsorbable(): { id: string; type: EvolutionId; group: THREE.Group } | null {
+    let best: { id: string; type: EvolutionId; group: THREE.Group } | null = null;
+    let bestDistSq = 3.2 * 3.2;
+    this.absorbableMeshes.forEach((entry) => {
+      if (entry.collected) return;
+      const dSq = entry.group.position.distanceToSquared(this.physics.position);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = entry;
+      }
+    });
+    return best;
+  }
+
+  private tryAbsorbNearest() {
+    const nearest = this.findNearestAbsorbable();
+    if (!nearest) return;
+
+    const entry = this.absorbableMeshes.get(nearest.id);
+    if (!entry) return;
+    entry.collected = true;
+    entry.group.visible = false;
+
+    soundManager.playAbsorb();
+    const evoType = entry.type;
+    const isNewRaw = !this.absorbedRawTypes.includes(evoType);
+    if (isNewRaw) this.absorbedRawTypes.push(evoType);
+    if (!this.unlockedAbilities.includes(evoType)) {
+      this.unlockedAbilities.push(evoType);
+    }
+
+    let finalAbility: ActiveAbilityId = evoType;
+    let tierDiscovered: string = 'base';
+
+    // 1. Check undiscovered Tri-Fusions triggered by the newly absorbed element
+    const newTri = findTriFusionFromUnlocked([...this.absorbedRawTypes, ...this.unlockedAbilities]);
+    if (newTri && newTri.components.includes(evoType)) {
+      if (!this.unlockedAbilities.includes(newTri.id)) this.unlockedAbilities.push(newTri.id);
+      finalAbility = newTri.id;
+      tierDiscovered = 'trifusion';
+      soundManager.playCombine();
+    } else {
+      // 2. Check Dual Combination Fusions with active or previously absorbed elements
+      let matchedCombo = findCombination(this.activeAbility as EvolutionId, evoType);
+      if (!matchedCombo) {
+        for (const prev of this.absorbedRawTypes) {
+          if (prev !== evoType) {
+            const c = findCombination(prev, evoType);
+            if (c && !this.unlockedAbilities.includes(c.id)) {
+              matchedCombo = c;
+              break;
+            }
+          }
+        }
+      }
+      if (matchedCombo) {
+        if (!this.unlockedAbilities.includes(matchedCombo.id)) this.unlockedAbilities.push(matchedCombo.id);
+        finalAbility = matchedCombo.id;
+        tierDiscovered = 'fusion';
+        soundManager.playCombine();
+      } else {
+        // 3. Check Rare Legendary Pairs involving the newly absorbed element
+        const leg = findLegendaryFromUnlocked([...this.absorbedRawTypes, ...this.unlockedAbilities]);
+        if (leg && leg.requiresPair.includes(evoType)) {
+          if (!this.unlockedAbilities.includes(leg.id)) this.unlockedAbilities.push(leg.id);
+          finalAbility = leg.id;
+          tierDiscovered = 'legendary';
+          soundManager.playCombine();
+        }
+      }
+    }
+
+    this.activeAbility = finalAbility;
+    this.blobActor.setAbility(finalAbility);
+    this.blobActor.triggerAbsorbPulse();
+    const meta = getAbilityMeta(finalAbility);
+    this.particles.emitBurst(this.physics.position, new THREE.Color(meta.color).getHex(), 32, 8.0);
+    this.particles.spawnShockwave(this.physics.position, new THREE.Color(meta.color).getHex(), 4.5);
+
+    this.onAbilityChanged?.(finalAbility, [...this.unlockedAbilities], true, tierDiscovered);
+    this.emitHud();
+  }
+
+  private cycleUnlockedAbility() {
+    if (this.unlockedAbilities.length <= 1) return;
+    const idx = this.unlockedAbilities.indexOf(this.activeAbility);
+    const nextIdx = (idx + 1) % this.unlockedAbilities.length;
+    this.activeAbility = this.unlockedAbilities[nextIdx];
+    this.blobActor.setAbility(this.activeAbility);
+    this.blobActor.triggerSquash(0.3);
+    const meta = getAbilityMeta(this.activeAbility);
+    this.particles.emitBurst(this.physics.position, new THREE.Color(meta.color).getHex(), 14, 4.5);
+    soundManager.playClick();
+    this.onAbilityChanged?.(this.activeAbility, [...this.unlockedAbilities], false, meta.tier);
+    this.emitHud();
+  }
+
+  private handleMechanismActivated(mechId: string) {
+    const mech = this.mechanismGroups.find((m) => m.userData.id === mechId);
+    if (!mech) return;
+
+    if (!mech.userData.activated) {
+      mech.userData.activated = true;
+      soundManager.playActivate();
+      this.particles.emitBurst(mech.position, 0x22c55e, 18, 5.5);
+
+      if (this.bossController && (mechId === 'boss_pylon_left' || mechId === 'boss_pylon_right')) {
+        this.bossController.triggerVulnerabilityFromPylon();
+      }
+    }
+
+    const targetDoorId = mech.userData.targetMechanismId;
+    if (targetDoorId) {
+      const door = this.doorMeshes.find((d) => d.userData.id === targetDoorId);
+      if (door) door.userData.isOpen = true;
+    }
+  }
+
+  private update(delta: number) {
+    this.levelAnimTime += delta;
+    materialLibrary.updateAnimatedTextures(delta);
+
+    if (this.isEditorActive && this.levelEditor) {
+      const cx = this.edFocus.x + Math.sin(this.edOrbitYaw) * Math.cos(this.edOrbitPitch) * this.edOrbitDist;
+      const cy = this.edFocus.y + Math.sin(this.edOrbitPitch) * this.edOrbitDist;
+      const cz = this.edFocus.z + Math.cos(this.edOrbitYaw) * Math.cos(this.edOrbitPitch) * this.edOrbitDist;
+      this.camera.position.set(cx, cy, cz);
+      this.camera.lookAt(this.edFocus);
+      return;
+    }
+
+    if (this.isPaused || !this.currentLevel) {
+      this.particles.update(delta);
+      return;
+    }
+
+    if (this.hitCooldown > 0) this.hitCooldown -= delta;
+
+    // 1. Moving Platforms
+    this.platformGroups.forEach((group) => {
+      const md = group.userData.movementDelta;
+      const origin = group.userData.originPos;
+      if (md && origin) {
+        const speed = group.userData.movementSpeed || 1.2;
+        const s = Math.sin(this.levelAnimTime * speed);
+        group.position.set(origin.x + md.x * s, origin.y + md.y * s, origin.z + md.z * s);
+      }
+    });
+
+    // 2. Smooth Sliding Doors
+    for (const door of this.doorMeshes) {
+      const targetProgress = door.userData.isOpen ? 1 : 0;
+      const prev = door.userData.openProgress || 0;
+      const next = THREE.MathUtils.lerp(prev, targetProgress, delta * 4.5);
+      door.userData.openProgress = next;
+      const orig = door.userData.originPos;
+      const dist = door.userData.openDistance ?? 6.0;
+      const axis = door.userData.openAxis || 'y';
+      door.position.set(
+        orig.x + (axis === 'x' ? next * dist : 0),
+        orig.y + (axis === 'y' ? next * dist : 0),
+        orig.z + (axis === 'z' ? next * dist : 0)
+      );
+    }
+
+    // 3. Collect & Read Input Vector
+    let ix = this.touchMove.x;
+    let iz = this.touchMove.z;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iz -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iz += 1;
+    const len = Math.hypot(ix, iz);
+    if (len > 1) {
+      ix /= len;
+      iz /= len;
+    }
+    const isJumpHeld = this.keys.has('Space') || this.isTouchJumpHeld;
+
+    const meta = getAbilityMeta(this.activeAbility);
+    const modifiers = meta.modifiers;
+
+    // 4. Weather Update & Physics Step
+    this.weather.update(delta, this.physics.position, modifiers);
+    this.physics.weatherFrictionMult = this.weather.surfaceFrictionMultiplier;
+
+    const wasGrounded = this.physics.isGrounded;
+    const prevVelY = this.physics.velocity.y;
+
+    const col = this.physics.step(
+      delta,
+      { x: ix, z: iz },
+      isJumpHeld,
+      modifiers,
+      this.currentLevel,
+      this.platformGroups,
+      this.doorMeshes,
+      this.destructibleGroups,
+      this.mechanismGroups,
+      (mId) => this.handleMechanismActivated(mId),
+      (destId, dType) => {
+        const dg = this.destructibleGroups.find((d) => d.userData.id === destId);
+        if (dg) {
+          this.particles.spawnShatterDebris(
+            dg.position,
+            (dType as 'wood' | 'ice' | 'cracked_stone' | 'reinforced_metal') || 'cracked_stone',
+            18
+          );
+        }
+        this.onDestructibleBroken?.(destId, dType);
+      },
+      this.weather.windForce
+    );
+
+    if (!wasGrounded && col.isGrounded && prevVelY < -4) {
+      this.blobActor.triggerSquash(Math.min(0.8, Math.abs(prevVelY) / 28));
+      soundManager.playLand(Math.abs(prevVelY) / 14, this.activeAbility);
+    }
+    if (col.teleportedTo) {
+      this.particles.emitBurst(col.teleportedTo, 0x22d3ee, 24, 6.0);
+    }
+    if (col.hitSpringPad) {
+      this.particles.emitBurst(this.physics.position, 0xf59e0b, 18, 6.0);
+    }
+
+    // 5. Ten-Second Glide Feat Check
+    if (!this.reportedTenSecGlide && this.physics.glideAirTimer >= 10.0) {
+      this.reportedTenSecGlide = true;
+      this.onTenSecondGlide?.();
+    }
+
+    // 6. Hazard or Abyss Fall Handling
+    if (col.onHazard || this.physics.position.y < -15) {
+      if (this.isEndlessActive && this.endlessMode) {
+        this.endlessMode.triggerGameOver();
+        this.isPaused = true;
+        soundManager.playEnemyHit();
+        this.onEndlessUpdate?.(
+          Math.floor(this.endlessMode.distanceTraveled),
+          this.endlessMode.score,
+          this.endlessMode.comboMultiplier,
+          true,
+          this.endlessMode.highScore
+        );
+        return;
+      }
+      if (col.onHazard) {
+        this.particles.emitBurst(this.physics.position, col.hazardType === 'lava' ? 0xf97316 : 0x38bdf8, 22, 6.5);
+        soundManager.playEnemyHit();
+      }
+      this.physics.reset(this.currentLevel.playerStart);
+    }
+
+    // 7. Enemies
+    const enemyRes = this.enemyManager.update(delta, this.physics.position, this.physics.velocity, modifiers);
+    if (enemyRes.defeatedCount > 0) {
+      this.onEnemyDefeated?.(enemyRes.defeatedCount);
+    }
+    if (enemyRes.hitPlayer && this.hitCooldown <= 0) {
+      this.hitCooldown = 0.75;
+      this.physics.velocity.set(enemyRes.knockbackX, 9.0, enemyRes.knockbackZ);
+      this.blobActor.triggerSquash(0.55);
+      soundManager.playEnemyHit();
+      this.particles.emitBurst(this.physics.position, 0xef4444, 16, 5.0);
+    }
+
+    // 8. Boss Battle Update
+    if (this.bossController) {
+      this.bossController.update(delta, this.physics.position, this.physics.velocity, modifiers);
+    }
+
+    // 9. Endless Mode Streaming
+    if (this.isEndlessActive && this.endlessMode) {
+      const segDelta = this.endlessMode.update(this.physics.position.z, delta);
+      if (segDelta.addedSegments.length > 0 || segDelta.removedSegments.length > 0) {
+        segDelta.addedSegments.forEach((s) => this.mountEndlessSegment(s));
+        segDelta.removedSegments.forEach((s) => this.unmountEndlessSegment(s));
+        this.currentLevel = this.endlessMode.compileToLevelDef();
+      }
+      this.onEndlessUpdate?.(
+        Math.floor(this.endlessMode.distanceTraveled),
+        this.endlessMode.score,
+        this.endlessMode.comboMultiplier,
+        this.endlessMode.isGameOver,
+        this.endlessMode.highScore
+      );
+    }
+
+    // 10. Animate Absorbables & Auto-Pickup on Close Touch + E Prompt
+    this.absorbableMeshes.forEach((entry) => {
+      if (entry.collected) return;
+      const core = entry.group.getObjectByName('itemCore');
+      if (core) {
+        core.rotation.y += delta * 1.8;
+        core.position.y = Math.sin(this.levelAnimTime * 2.5 + (entry.group.userData.bobOffset || 0)) * 0.14;
+      }
+      if (this.isEndlessActive && entry.group.position.distanceToSquared(this.physics.position) < 2.2) {
+        this.tryAbsorbNearest();
+      }
+    });
+
+    // 11. Stars Collection & Magnetic Pull
+    this.starMeshes.forEach((entry) => {
+      if (entry.collected) return;
+      const starMesh = entry.group.getObjectByName('starMesh');
+      if (starMesh) {
+        starMesh.rotation.y += delta * 2.4;
+        starMesh.position.y = Math.sin(this.levelAnimTime * 3.0 + (entry.group.userData.bobOffset || 0)) * 0.16;
+      }
+
+      const dSq = entry.group.position.distanceToSquared(this.physics.position);
+      const magRange = modifiers.attractMetal ? modifiers.magnetRange ?? 10.0 : 0;
+      if (magRange > 0 && dSq < magRange * magRange && dSq > 1.0) {
+        entry.group.position.lerp(this.physics.position, delta * 5.0);
+      }
+
+      if (dSq < 1.9 * 1.9) {
+        entry.collected = true;
+        entry.group.visible = false;
+        this.starsCollected++;
+        soundManager.playStarPickup();
+        this.particles.emitBurst(entry.group.position, 0xfacc15, 22, 6.0);
+        if (this.isEndlessActive && this.endlessMode) {
+          this.endlessMode.addStarComboBonus();
+        }
+        this.emitHud();
+      }
+    });
+
+    // 12. Portal Goal Completion
+    if (this.portalGroup && !this.isLevelWon && !this.isEndlessActive) {
+      const ring = this.portalGroup.getObjectByName('portalRing');
+      if (ring) ring.rotation.z += delta * 1.6;
+      const dx = this.physics.position.x - this.portalGroup.position.x;
+      const dy = this.physics.position.y - (this.portalGroup.position.y + 1.5);
+      const dz = this.physics.position.z - this.portalGroup.position.z;
+      if (dx * dx + dy * dy + dz * dz < 2.2 * 2.2) {
+        this.isLevelWon = true;
+        this.isPaused = true;
+        this.ghostRecorder.saveIfBest(this.currentLevel.id);
+        soundManager.playVictory();
+        this.particles.emitBurst(this.physics.position, 0x38bdf8, 40, 9.0);
+        const earnedStars = Math.max(1, Math.min(3, this.starsCollected > 0 ? this.starsCollected : 1));
+        this.onLevelComplete?.(earnedStars, this.elapsedTime);
+      }
+    }
+
+    // 13. Update Blob Actor, Trail Particles, Ghost, Camera, Lighting
+    this.elapsedTime += delta;
+    this.blobActor.group.position.copy(this.physics.position);
+    this.blobActor.update(delta, this.physics.velocity, col.isGrounded);
+
+    this.trailTimer += delta;
+    if (this.trailTimer >= 0.08 && (this.blobActor.hasCustomAura || this.physics.velocity.lengthSq() > 16)) {
+      this.trailTimer = 0;
+      const trailCol = this.blobActor.hasCustomAura
+        ? this.blobActor.equippedAuraColor
+        : new THREE.Color(meta.color).getHex();
+      this.particles.emitTrail(this.physics.position, trailCol);
+    }
+
+    this.particles.update(delta);
+    this.ghostRecorder.update(delta, this.elapsedTime, this.physics.position, this.activeAbility);
+
+    // Smooth camera tracking
+    this.desiredCamPos.set(
+      this.physics.position.x + this.cameraOffset.x,
+      this.physics.position.y + this.cameraOffset.y,
+      this.physics.position.z + this.cameraOffset.z
+    );
+    this.camera.position.lerp(this.desiredCamPos, Math.min(1, delta * 7.5));
+    this.cameraTarget.set(this.physics.position.x, this.physics.position.y + 1.2, this.physics.position.z - 2.0);
+    this.camera.lookAt(this.cameraTarget);
+    this.worldEnv.followPlayer(this.physics.position);
+
+    // Sync HUD at ~12Hz for smooth timer/wind telemetry without React thrash
+    this.uiSyncTimer += delta;
+    if (this.uiSyncTimer >= 0.085) {
+      this.uiSyncTimer = 0;
+      this.emitHud(col.isSquishy);
+    }
+  }
+
+  private emitHud(isSquishySurface = false) {
+    const nearest = this.findNearestAbsorbable();
+    this.onHudUpdate?.({
+      activeAbility: this.activeAbility,
+      unlockedAbilities: [...this.unlockedAbilities],
+      absorbedCount: this.absorbedRawTypes.length,
+      starsCollected: this.starsCollected,
+      totalStars: this.currentLevel?.stars.length || 0,
+      elapsedTime: this.elapsedTime,
+      nearAbsorbableName: nearest ? getAbilityMeta(nearest.type).name : null,
+      nearAbsorbableId: nearest ? nearest.id : null,
+      weather: this.weather.currentWeather,
+      isSquishySurface,
     });
   }
 
-  private onResize = () => {
-    if (!this.container) return;
-    const width = this.container.clientWidth;
-    const height = this.container.clientHeight;
-    this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
-  };
-
   public dispose() {
-    cancelAnimationFrame(this.frameId);
-    window.removeEventListener('resize', this.onResize);
-    this.weather.dispose();
-    if (this.renderer.domElement && this.renderer.domElement.parentNode) {
-      this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);
+    this.disposed = true;
+    if (this.tickHandle) {
+      if (this.tickHandle.rafId) cancelAnimationFrame(this.tickHandle.rafId);
+      if (this.tickHandle.timerId !== null) clearTimeout(this.tickHandle.timerId);
     }
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('resize', this.onResize);
+    const canvas = this.renderer.domElement;
+    canvas.removeEventListener('pointermove', this.onEditorPointerMove);
+    canvas.removeEventListener('pointerdown', this.onEditorPointerDown);
+    window.removeEventListener('pointerup', this.onEditorPointerUp);
+    canvas.removeEventListener('wheel', this.onEditorWheel);
+    canvas.removeEventListener('contextmenu', this.onContextMenu);
+
+    this.exitEditorMode();
+    this.clearActiveSceneObjects();
+    this.blobActor.dispose();
+    this.particles.dispose();
+    this.weather.dispose();
+    this.enemyManager.dispose();
+    this.ghostRecorder.dispose();
+    this.worldEnv.dispose();
     this.renderer.dispose();
+    canvas.parentNode?.removeChild(canvas);
   }
 }
+
+export type { EditorTool };

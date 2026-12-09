@@ -1,34 +1,29 @@
 @import "tailwindcss";
 
 @layer base {
-  body {
-    font-family: 'Nunito', system-ui, -apple-system, sans-serif;
-    touch-action: manipulation;
-    user-select: none;
-    -webkit-user-select: none;
+  html, body, #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
     overflow: hidden;
-    background-color: #0b1120;
-    color: #f8fafc;
-  }
-
-  h1, h2, h3, h4, .font-display {
-    font-family: 'Fredoka', 'Nunito', system-ui, sans-serif;
+    background-color: #020617;
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   }
 }
 
-/* Custom scrollbars for Codex and levels */
+/* Custom sleek dark scrollbar for Codex / Archives */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: rgba(15, 23, 42, 0.6);
-  border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(99, 102, 241, 0.4);
+  background: rgba(56, 189, 248, 0.45);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(99, 102, 241, 0.7);
+  background: rgba(56, 189, 248, 0.75);
 }

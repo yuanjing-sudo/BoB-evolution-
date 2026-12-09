@@ -1,91 +1,139 @@
 /**
- * Blob Evolution - Daily Challenge Modal
- * Seed-based daily trial with unique mutators, streak rewards, and instant start.
+ * Blob Evolution - Daily Seeded Mutation Challenge Modal
  */
 
 import React from 'react';
-import { X, Calendar, Flame, Zap, Award, Play, CheckCircle2 } from 'lucide-react';
-import { dailyChallengeManager } from '../gameplay/DailyChallengeManager';
-import { WorldDef, LevelDef } from '../types/game';
+import { X, Calendar, Flame, Play, CheckCircle2, Clock } from 'lucide-react';
+import { LevelDef, WorldDef } from '../types/game';
+import { dailyChallengeManager, DailyMutator } from '../gameplay/DailyChallengeManager';
+import { soundManager } from '../audio/soundManager';
 
 interface DailyChallengeModalProps {
+  worlds: WorldDef[];
+  onStartDaily: (world: WorldDef, level: LevelDef, mutator: DailyMutator) => void;
   onClose: () => void;
-  onStartDaily: (world: WorldDef, level: LevelDef) => void;
 }
 
 export const DailyChallengeModal: React.FC<DailyChallengeModalProps> = ({
-  onClose,
+  worlds,
   onStartDaily,
+  onClose,
 }) => {
-  const challenge = dailyChallengeManager.currentChallenge;
-  const streak = dailyChallengeManager.streakCount;
+  const allLevels = worlds.flatMap((w) => w.levels);
+  const { dateKey, level, mutator } = dailyChallengeManager.getDailySeedData(allLevels);
+  const targetWorld = worlds.find((w) => w.id === level.worldId) || worlds[0];
+  const streak = dailyChallengeManager.getStreak();
+  const completedToday = dailyChallengeManager.hasCompletedToday();
+  const history = dailyChallengeManager.getHistory();
+  const countdown = dailyChallengeManager.getFormattedResetCountdown();
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md select-none">
-      <div className="w-full max-w-md p-6 rounded-3xl bg-slate-900 border border-slate-700/80 shadow-2xl flex flex-col items-center text-center">
-        {/* Header */}
-        <div className="w-full flex items-center justify-between mb-4 border-b border-slate-800 pb-3">
-          <div className="flex items-center gap-2 text-amber-400 font-bold text-xs uppercase tracking-wider">
-            <Calendar className="w-4 h-4" />
-            <span>DAILY TRIAL • {challenge.dateStr}</span>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/92 p-4">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-800 bg-slate-950 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+          <div className="flex items-center gap-2.5">
+            <Calendar className="h-5 w-5 text-amber-400" />
+            <div>
+              <h2 className="text-xl font-black text-white">Daily Mutation Trial</h2>
+              <p className="text-xs text-slate-400">
+                Seed {dateKey} · Resets in {countdown}
+              </p>
+            </div>
           </div>
           <button
-            onClick={onClose}
-            className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
+            onClick={() => {
+              soundManager.playClick();
+              onClose();
+            }}
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-400 hover:text-white"
           >
-            <X className="w-4 h-4" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Streak Counter */}
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-orange-950/80 border border-orange-700/50 text-orange-400 text-xs font-bold mb-4 shadow">
-          <Flame className="w-4 h-4 fill-orange-400" />
-          <span>{streak} Day Streak Bonus Active!</span>
-        </div>
+        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+          {/* Today's Card */}
+          <div className="rounded-xl border border-amber-500/40 bg-slate-900 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                World {targetWorld.id}: {targetWorld.name} · Stage {level.levelNumber}
+              </span>
+              <div className="flex items-center gap-2 text-xs font-bold text-orange-300">
+                <Flame className="h-4 w-4" />
+                <span>{streak} Day Streak</span>
+              </div>
+            </div>
 
-        <h2 className="text-2xl font-black text-white font-display mb-1">
-          {challenge.world.name}
-        </h2>
-        <div className="text-sm font-bold text-cyan-400 mb-4">
-          Stage {challenge.level.levelNumber}: {challenge.level.title}
-        </div>
+            <h3 className="mt-1.5 text-2xl font-black text-white">{level.title}</h3>
+            <p className="text-xs text-slate-400">{level.subtitle}</p>
 
-        {/* Mutator Card */}
-        <div className="w-full p-4 rounded-2xl bg-slate-800/80 border border-indigo-500/40 text-left mb-6 shadow-lg">
-          <div className="flex items-center gap-2 mb-1">
-            <span className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-400">
-              <Zap className="w-4 h-4" />
-            </span>
-            <span className="text-sm font-bold text-white font-display">
-              Mutator: {challenge.mutator.name}
-            </span>
+            <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-3.5">
+              <div className="flex items-center gap-2">
+                <span
+                  className="h-3 w-3 rounded-full"
+                  style={{ backgroundColor: mutator.badgeColor }}
+                />
+                <span className="text-sm font-bold text-white">Active Mutator: {mutator.name}</span>
+              </div>
+              <p className="mt-1 text-xs text-slate-300">{mutator.description}</p>
+            </div>
+
+            <div className="mt-5 flex items-center justify-between">
+              {completedToday ? (
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-400">
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>Daily Trial Cleared Today</span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 text-xs text-slate-400">
+                  <Clock className="h-4 w-4" />
+                  <span>Par Target: {level.timePar}s</span>
+                </div>
+              )}
+
+              <button
+                onClick={() => {
+                  soundManager.playClick();
+                  onStartDaily(targetWorld, level, mutator);
+                }}
+                className="flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-black text-slate-950 hover:bg-amber-300"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>{completedToday ? 'Replay Trial' : 'Launch Trial'}</span>
+              </button>
+            </div>
           </div>
-          <p className="text-xs text-slate-300 leading-relaxed mb-3">
-            {challenge.mutator.description}
-          </p>
 
-          <div className="pt-2 border-t border-slate-700/60 flex items-center justify-between text-xs font-mono text-slate-400">
-            <span>Gravity: {(challenge.mutator.gravityMult * 100).toFixed(0)}%</span>
-            <span>Speed: {(challenge.mutator.speedMult * 100).toFixed(0)}%</span>
+          {/* Recent Run Log */}
+          <div>
+            <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">
+              Recent Trial History
+            </div>
+            {history.length === 0 ? (
+              <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 text-center text-xs text-slate-500">
+                Complete today's daily run to begin your streak record.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {history.map((item, idx) => (
+                  <div
+                    key={`${item.date}_${idx}`}
+                    className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900 px-4 py-2.5 text-xs"
+                  >
+                    <div>
+                      <span className="font-bold text-white">{item.levelTitle}</span>
+                      <span className="text-slate-500"> · {item.mutatorName}</span>
+                    </div>
+                    <div className="flex items-center gap-3 tabular-nums">
+                      <span className="text-slate-400">{item.date}</span>
+                      <span className="font-bold text-emerald-400">{item.timeTaken.toFixed(2)}s</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
-
-        {/* Completion status */}
-        {challenge.completed ? (
-          <div className="flex items-center gap-2 p-3 rounded-2xl bg-emerald-950/80 border border-emerald-700/50 text-emerald-400 text-xs font-bold w-full justify-center mb-4">
-            <CheckCircle2 className="w-4 h-4" />
-            <span>Completed Today! Best Time: {challenge.bestTime?.toFixed(1)}s</span>
-          </div>
-        ) : null}
-
-        {/* Action Button */}
-        <button
-          onClick={() => onStartDaily(challenge.world, challenge.level)}
-          className="w-full flex items-center justify-center gap-2 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-pink-500 hover:from-amber-400 hover:to-pink-400 text-white font-black text-sm shadow-xl shadow-pink-500/25 active:scale-95 transition font-display cursor-pointer"
-        >
-          <Play className="w-4 h-4 fill-white" />
-          <span>{challenge.completed ? 'PLAY AGAIN' : 'START DAILY RUN'}</span>
-        </button>
       </div>
     </div>
   );

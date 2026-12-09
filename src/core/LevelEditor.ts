@@ -1,20 +1,28 @@
 /**
- * Blob Evolution - Level Editor Core
- * In-browser interactive 3D level designer with grid placement, raycast editing,
- * test playing, and JSON serialization.
+ * Blob Evolution - Interactive 3D Level Workshop Editor
+ * Grid-snapped placement, adjustable Y-elevation, Undo/Redo history, custom save slots, JSON export/import.
  */
 
 import * as THREE from 'three';
-import { LevelDef, PlatformDef, AbsorbableObjectDef, StarCollectibleDef, MechanismDef, DestructibleDef } from '../types/game';
+import {
+  LevelDef,
+  PlatformMaterialType,
+  AbsorbableType,
+  CustomLevelSlot,
+} from '../types/game';
 import { ObjectFactory } from './ObjectFactory';
+import { disposeObject3D } from './RendererHelpers';
 
 export type EditorTool =
   | 'platform_grass'
   | 'platform_stone'
   | 'platform_ice'
   | 'platform_metal'
-  | 'platform_rubber'
   | 'platform_lava'
+  | 'platform_water'
+  | 'platform_rubber'
+  | 'platform_squishy'
+  | 'platform_conveyor'
   | 'absorbable_spring'
   | 'absorbable_metal'
   | 'absorbable_ice'
@@ -23,215 +31,359 @@ export type EditorTool =
   | 'absorbable_fire'
   | 'absorbable_feather'
   | 'absorbable_magnetic'
-  | 'star'
   | 'destructible_wood'
-  | 'destructible_stone'
+  | 'destructible_cracked_stone'
+  | 'destructible_ice'
   | 'pressure_plate'
   | 'electric_switch'
+  | 'heat_switch'
   | 'wind_vent'
+  | 'spring_pad'
+  | 'enemy_slime'
+  | 'star'
   | 'player_start'
   | 'portal'
   | 'delete';
 
+const CUSTOM_SLOTS_KEY = 'blob_evolution_workshop_slots_v1';
+
 export class LevelEditor {
-  public scene: THREE.Scene;
-  public camera: THREE.PerspectiveCamera;
-  public gridHelper: THREE.GridHelper;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private raycaster = new THREE.Raycaster();
+  private mouseNDC = new THREE.Vector2();
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
   public editorGroup: THREE.Group;
-  public previewMesh: THREE.Mesh | null = null;
+  private gridHelper: THREE.GridHelper;
+  private cursorMesh: THREE.Mesh;
 
-  public activeTool: EditorTool = 'platform_grass';
-  public currentLevel: LevelDef;
+  public currentTool: EditorTool = 'platform_grass';
+  public currentElevation = 0;
 
-  // Grid cursor coordinate
-  public cursorGridPos: THREE.Vector3 = new THREE.Vector3(0, 0, 0);
+  private levelData: LevelDef;
+  private undoStack: string[] = [];
+  private redoStack: string[] = [];
+  private idCounter = 1;
+
+  public onHistoryChange?: () => void;
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     this.scene = scene;
     this.camera = camera;
-
     this.editorGroup = new THREE.Group();
     this.scene.add(this.editorGroup);
 
-    // Visual snap grid
-    this.gridHelper = new THREE.GridHelper(40, 40, 0x38bdf8, 0x334155);
-    this.gridHelper.position.y = 0.01;
+    this.gridHelper = new THREE.GridHelper(60, 30, 0x38bdf8, 0x1e293b);
+    this.gridHelper.position.y = 0.02;
     this.editorGroup.add(this.gridHelper);
 
-    // Initial default level template
-    this.currentLevel = {
-      id: 'custom_lvl_' + Date.now(),
-      worldId: 1,
-      levelNumber: 99,
-      title: 'My Custom Realm',
-      subtitle: 'Constructed in Level Editor',
-      hint: 'Craft your own physics puzzles and share with friends!',
-      playerStart: { x: 0, y: 1.2, z: 8 },
-      portalPosition: { x: 0, y: 1.2, z: -10 },
-      timePar: 20,
-      platforms: [
-        { id: 'p_start', position: { x: 0, y: 0, z: 8 }, size: { x: 6, y: 1, z: 6 }, materialType: 'grass' },
-        { id: 'p_goal', position: { x: 0, y: 0, z: -10 }, size: { x: 6, y: 1, z: 6 }, materialType: 'stone' },
-      ],
-      absorbables: [
-        { id: 'abs_1', type: 'spring', position: { x: 0, y: 1.2, z: 6 } },
-      ],
-      stars: [
-        { id: 'st_1', position: { x: 0, y: 1.5, z: 0 } },
-      ],
-    };
+    this.cursorMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(4, 1, 4),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.75 })
+    );
+    this.editorGroup.add(this.cursorMesh);
 
-    this.rebuildScene();
+    this.levelData = this.createBlankLevel();
+    this.rebuildPreview();
+  }
+
+  private createBlankLevel(): LevelDef {
+    return {
+      id: `custom_${Date.now()}`,
+      worldId: 1,
+      levelNumber: 1,
+      title: 'My Custom World',
+      subtitle: 'Workshop 3D Creation',
+      hint: 'Explore your custom obstacle creation!',
+      playerStart: { x: 0, y: 1.5, z: 6 },
+      portalPosition: { x: 0, y: 1.5, z: -12 },
+      timePar: 45,
+      platforms: [
+        { id: 'ed_start', position: { x: 0, y: 0, z: 6 }, size: { x: 6, y: 1, z: 6 }, materialType: 'grass' },
+        { id: 'ed_end', position: { x: 0, y: 0, z: -12 }, size: { x: 6, y: 1, z: 6 }, materialType: 'stone' },
+      ],
+      absorbables: [{ id: 'ed_abs_1', type: 'spring', position: { x: 0, y: 1.2, z: 4 } }],
+      mechanisms: [],
+      destructibles: [],
+      doors: [],
+      enemies: [],
+      stars: [{ id: 'ed_star_1', position: { x: 0, y: 1.8, z: -3 } }],
+    };
   }
 
   public setTool(tool: EditorTool) {
-    this.activeTool = tool;
+    this.currentTool = tool;
+    const isPlat = tool.startsWith('platform_');
+    this.cursorMesh.scale.set(isPlat ? 1 : 0.45, isPlat ? 1 : 0.9, isPlat ? 1 : 0.45);
+    const mat = this.cursorMesh.material as THREE.MeshBasicMaterial;
+    mat.color.setHex(tool === 'delete' ? 0xef4444 : 0x38bdf8);
   }
 
-  public updateCursor(raycaster: THREE.Raycaster) {
-    // Intersect plane at Y=0
-    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-    const target = new THREE.Vector3();
-    const hit = raycaster.ray.intersectPlane(plane, target);
+  public setElevation(y: number) {
+    this.currentElevation = THREE.MathUtils.clamp(y, -4, 12);
+    this.groundPlane.constant = -this.currentElevation;
+    this.gridHelper.position.y = this.currentElevation + 0.02;
+    this.cursorMesh.position.y = this.currentElevation;
+  }
 
-    if (hit) {
-      // Snap to whole grid units (2-unit grid steps)
-      this.cursorGridPos.x = Math.round(target.x / 2) * 2;
-      this.cursorGridPos.y = 0;
-      this.cursorGridPos.z = Math.round(target.z / 2) * 2;
+  public setLevelTitle(title: string) {
+    this.levelData.title = title;
+  }
+
+  public getLevelTitle(): string {
+    return this.levelData.title;
+  }
+
+  public updateCursor(clientX: number, clientY: number, rect: DOMRect) {
+    this.mouseNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.mouseNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.mouseNDC, this.camera);
+
+    const hitPoint = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(this.groundPlane, hitPoint)) {
+      const snappedX = Math.round(hitPoint.x / 2) * 2;
+      const snappedZ = Math.round(hitPoint.z / 2) * 2;
+      this.cursorMesh.position.set(snappedX, this.currentElevation, snappedZ);
     }
   }
 
-  public handleClick() {
-    const pos = { x: this.cursorGridPos.x, y: 0, z: this.cursorGridPos.z };
+  private pushUndoSnapshot() {
+    this.undoStack.push(JSON.stringify(this.levelData));
+    if (this.undoStack.length > 35) this.undoStack.shift();
+    this.redoStack = [];
+    this.onHistoryChange?.();
+  }
 
-    if (this.activeTool === 'delete') {
-      // Find nearest item and delete
-      this.currentLevel.platforms = this.currentLevel.platforms.filter(
-        (p) => Math.hypot(p.position.x - pos.x, p.position.z - pos.z) > 1.8
-      );
-      this.currentLevel.absorbables = this.currentLevel.absorbables.filter(
-        (a) => Math.hypot(a.position.x - pos.x, a.position.z - pos.z) > 1.8
-      );
-      this.currentLevel.stars = this.currentLevel.stars.filter(
-        (s) => Math.hypot(s.position.x - pos.x, s.position.z - pos.z) > 1.8
-      );
-      this.rebuildScene();
+  public canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  public canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
+  public undo() {
+    const snap = this.undoStack.pop();
+    if (!snap) return;
+    this.redoStack.push(JSON.stringify(this.levelData));
+    this.levelData = JSON.parse(snap);
+    this.rebuildPreview();
+    this.onHistoryChange?.();
+  }
+
+  public redo() {
+    const snap = this.redoStack.pop();
+    if (!snap) return;
+    this.undoStack.push(JSON.stringify(this.levelData));
+    this.levelData = JSON.parse(snap);
+    this.rebuildPreview();
+    this.onHistoryChange?.();
+  }
+
+  public placeAtCursor() {
+    const pos = {
+      x: this.cursorMesh.position.x,
+      y: this.currentElevation,
+      z: this.cursorMesh.position.z,
+    };
+
+    this.pushUndoSnapshot();
+    const uid = `ed_${Date.now()}_${this.idCounter++}`;
+
+    if (this.currentTool === 'delete') {
+      const within = (p: { x: number; y: number; z: number }, r = 2.6) =>
+        Math.hypot(p.x - pos.x, p.z - pos.z) < r && Math.abs(p.y - pos.y) < 3.5;
+
+      this.levelData.platforms = this.levelData.platforms.filter((p) => !within(p.position, 2.8));
+      this.levelData.absorbables = this.levelData.absorbables.filter((a) => !within(a.position, 2.0));
+      this.levelData.destructibles = (this.levelData.destructibles || []).filter((d) => !within(d.position, 2.2));
+      this.levelData.mechanisms = (this.levelData.mechanisms || []).filter((m) => !within(m.position, 2.2));
+      this.levelData.enemies = (this.levelData.enemies || []).filter((e) => !within(e.position, 2.2));
+      this.levelData.stars = this.levelData.stars.filter((s) => !within(s.position, 2.0));
+      this.rebuildPreview();
       return;
     }
 
-    if (this.activeTool.startsWith('platform_')) {
-      const matType = this.activeTool.replace('platform_', '') as PlatformDef['materialType'];
+    if (this.currentTool.startsWith('platform_')) {
+      const matType = this.currentTool.replace('platform_', '') as PlatformMaterialType;
       const isLava = matType === 'lava';
-
-      this.currentLevel.platforms.push({
-        id: 'plat_' + Date.now() + Math.random().toString(36).substring(2, 5),
-        position: { x: pos.x, y: 0, z: pos.z },
+      const isWater = matType === 'water';
+      const isSquishy = matType === 'squishy';
+      this.levelData.platforms.push({
+        id: uid,
+        position: { ...pos },
         size: { x: 4, y: 1, z: 4 },
         materialType: matType,
-        isHazard: isLava,
-        hazardType: isLava ? 'lava' : undefined,
+        isHazard: isLava || isWater,
+        hazardType: isLava ? 'lava' : isWater ? 'water' : undefined,
+        isSquishy,
+        squishyBounce: isSquishy ? 1.7 : undefined,
+        conveyorVelocity: matType === 'conveyor' ? { x: 0, y: 0, z: -6 } : undefined,
       });
-      this.rebuildScene();
-    } else if (this.activeTool.startsWith('absorbable_')) {
-      const type = this.activeTool.replace('absorbable_', '') as AbsorbableObjectDef['type'];
-      this.currentLevel.absorbables.push({
-        id: 'abs_' + Date.now(),
-        type,
-        position: { x: pos.x, y: 1.2, z: pos.z },
+    } else if (this.currentTool.startsWith('absorbable_')) {
+      const absType = this.currentTool.replace('absorbable_', '') as AbsorbableType;
+      this.levelData.absorbables.push({ id: uid, type: absType, position: { x: pos.x, y: pos.y + 1.2, z: pos.z } });
+    } else if (this.currentTool.startsWith('destructible_')) {
+      const dType = this.currentTool.replace('destructible_', '') as 'wood' | 'cracked_stone' | 'ice';
+      if (!this.levelData.destructibles) this.levelData.destructibles = [];
+      this.levelData.destructibles.push({ id: uid, type: dType, position: { x: pos.x, y: pos.y + 0.5, z: pos.z }, size: { x: 3.6, y: 2.5, z: 1.4 } });
+    } else if (
+      this.currentTool === 'pressure_plate' ||
+      this.currentTool === 'electric_switch' ||
+      this.currentTool === 'heat_switch' ||
+      this.currentTool === 'wind_vent' ||
+      this.currentTool === 'spring_pad'
+    ) {
+      if (!this.levelData.mechanisms) this.levelData.mechanisms = [];
+      this.levelData.mechanisms.push({
+        id: uid,
+        type: this.currentTool,
+        position: { x: pos.x, y: pos.y + 0.55, z: pos.z },
+        size: this.currentTool === 'wind_vent' ? { x: 3, y: 7, z: 3 } : undefined,
       });
-      this.rebuildScene();
-    } else if (this.activeTool === 'star') {
-      this.currentLevel.stars.push({
-        id: 'star_' + Date.now(),
-        position: { x: pos.x, y: 1.5, z: pos.z },
+    } else if (this.currentTool === 'enemy_slime') {
+      if (!this.levelData.enemies) this.levelData.enemies = [];
+      this.levelData.enemies.push({
+        id: uid,
+        type: 'patrol_slime',
+        position: { x: pos.x, y: pos.y + 1.1, z: pos.z },
+        patrolDelta: { x: 2.5, y: 0, z: 0 },
+        speed: 1.8,
       });
-      this.rebuildScene();
-    } else if (this.activeTool === 'portal') {
-      this.currentLevel.portalPosition = { x: pos.x, y: 1.2, z: pos.z };
-      this.rebuildScene();
-    } else if (this.activeTool === 'player_start') {
-      this.currentLevel.playerStart = { x: pos.x, y: 1.2, z: pos.z };
-      this.rebuildScene();
+    } else if (this.currentTool === 'star') {
+      this.levelData.stars.push({ id: uid, position: { x: pos.x, y: pos.y + 1.6, z: pos.z } });
+    } else if (this.currentTool === 'player_start') {
+      this.levelData.playerStart = { x: pos.x, y: pos.y + 1.5, z: pos.z };
+    } else if (this.currentTool === 'portal') {
+      this.levelData.portalPosition = { x: pos.x, y: pos.y + 0.5, z: pos.z };
     }
+
+    this.rebuildPreview();
   }
 
-  public rebuildScene() {
-    // Clear old visual meshes except grid
-    while (this.editorGroup.children.length > 1) {
-      this.editorGroup.remove(this.editorGroup.children[1]);
-    }
+  public rebuildPreview() {
+    const keep = new Set<THREE.Object3D>([this.gridHelper, this.cursorMesh]);
+    const toRemove = this.editorGroup.children.filter((c) => !keep.has(c));
+    toRemove.forEach((c) => {
+      this.editorGroup.remove(c);
+      disposeObject3D(c);
+    });
 
-    // Draw platforms
-    for (const p of this.currentLevel.platforms) {
-      const mesh = ObjectFactory.createPlatformMesh(p);
-      this.editorGroup.add(mesh);
+    for (const plat of this.levelData.platforms) {
+      const m = ObjectFactory.createPlatformMesh(plat);
+      this.editorGroup.add(m);
     }
-
-    // Draw absorbables
-    for (const a of this.currentLevel.absorbables) {
-      const mesh = ObjectFactory.createAbsorbableMesh(a.type);
-      mesh.position.set(a.position.x, a.position.y, a.position.z);
-      this.editorGroup.add(mesh);
+    for (const abs of this.levelData.absorbables) {
+      const m = ObjectFactory.createAbsorbableMesh(abs.type);
+      m.position.set(abs.position.x, abs.position.y, abs.position.z);
+      this.editorGroup.add(m);
     }
-
-    // Draw stars
-    for (const s of this.currentLevel.stars) {
-      const mesh = ObjectFactory.createStarCollectible();
-      mesh.position.set(s.position.x, s.position.y, s.position.z);
-      this.editorGroup.add(mesh);
+    for (const dest of this.levelData.destructibles || []) {
+      const m = ObjectFactory.createDestructibleMesh(dest);
+      m.position.set(dest.position.x, dest.position.y, dest.position.z);
+      this.editorGroup.add(m);
     }
-
-    // Draw Portal
-    const portal = ObjectFactory.createPortal();
-    portal.position.set(
-      this.currentLevel.portalPosition.x,
-      this.currentLevel.portalPosition.y,
-      this.currentLevel.portalPosition.z
+    for (const mech of this.levelData.mechanisms || []) {
+      const m = ObjectFactory.createMechanismMesh(mech);
+      m.position.set(mech.position.x, mech.position.y, mech.position.z);
+      this.editorGroup.add(m);
+    }
+    for (const star of this.levelData.stars) {
+      const m = ObjectFactory.createStarCollectible();
+      m.position.set(star.position.x, star.position.y, star.position.z);
+      this.editorGroup.add(m);
+    }
+    const startMarker = new THREE.Mesh(
+      new THREE.SphereGeometry(0.65, 16, 12),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.7 })
     );
-    this.editorGroup.add(portal);
-
-    // Draw Player Start Indicator
-    const startGeo = new THREE.SphereGeometry(0.7, 16, 16);
-    const startMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true });
-    const startMarker = new THREE.Mesh(startGeo, startMat);
-    startMarker.position.set(
-      this.currentLevel.playerStart.x,
-      this.currentLevel.playerStart.y,
-      this.currentLevel.playerStart.z
-    );
+    startMarker.position.set(this.levelData.playerStart.x, this.levelData.playerStart.y, this.levelData.playerStart.z);
     this.editorGroup.add(startMarker);
-  }
 
-  public exportLevelJSON(): string {
-    return JSON.stringify(this.currentLevel, null, 2);
-  }
-
-  public importLevelJSON(jsonStr: string): boolean {
-    try {
-      const parsed = JSON.parse(jsonStr);
-      if (parsed.platforms && parsed.playerStart && parsed.portalPosition) {
-        this.currentLevel = parsed;
-        this.rebuildScene();
-        return true;
-      }
-    } catch {
-      // Invalid JSON
-    }
-    return false;
+    const portal = ObjectFactory.createPortal();
+    portal.position.set(this.levelData.portalPosition.x, this.levelData.portalPosition.y, this.levelData.portalPosition.z);
+    this.editorGroup.add(portal);
   }
 
   public clearAll() {
-    this.currentLevel.platforms = [];
-    this.currentLevel.absorbables = [];
-    this.currentLevel.stars = [];
-    this.rebuildScene();
+    this.pushUndoSnapshot();
+    this.levelData = this.createBlankLevel();
+    this.rebuildPreview();
+  }
+
+  public exportJSON(): string {
+    return JSON.stringify(this.levelData, null, 2);
+  }
+
+  public importJSON(rawJson: string): boolean {
+    try {
+      const parsed = JSON.parse(rawJson) as LevelDef;
+      if (!parsed || !Array.isArray(parsed.platforms) || !parsed.playerStart || !parsed.portalPosition) {
+        return false;
+      }
+      this.pushUndoSnapshot();
+      this.levelData = parsed;
+      this.rebuildPreview();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public saveToLocalSlot(name: string): CustomLevelSlot[] {
+    this.levelData.title = name.trim() || 'Untitled Creation';
+    const slots = this.loadCustomSlots();
+    const existingIdx = slots.findIndex((s) => s.id === this.levelData.id);
+    const slot: CustomLevelSlot = {
+      id: this.levelData.id,
+      name: this.levelData.title,
+      updatedAt: new Date().toLocaleDateString(),
+      level: JSON.parse(JSON.stringify(this.levelData)),
+    };
+    if (existingIdx >= 0) slots[existingIdx] = slot;
+    else slots.unshift(slot);
+    try {
+      localStorage.setItem(CUSTOM_SLOTS_KEY, JSON.stringify(slots));
+    } catch {
+      // Ignore quota
+    }
+    return slots;
+  }
+
+  public loadCustomSlots(): CustomLevelSlot[] {
+    try {
+      const raw = localStorage.getItem(CUSTOM_SLOTS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public loadFromLevelDef(lvl: LevelDef) {
+    this.pushUndoSnapshot();
+    this.levelData = JSON.parse(JSON.stringify(lvl));
+    this.rebuildPreview();
+  }
+
+  public deleteCustomSlot(id: string): CustomLevelSlot[] {
+    const next = this.loadCustomSlots().filter((s) => s.id !== id);
+    try {
+      localStorage.setItem(CUSTOM_SLOTS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore
+    }
+    return next;
+  }
+
+  public compileToLevelDef(): LevelDef {
+    return JSON.parse(JSON.stringify(this.levelData));
   }
 
   public dispose() {
-    while (this.editorGroup.children.length > 0) {
-      this.editorGroup.remove(this.editorGroup.children[0]);
-    }
     this.scene.remove(this.editorGroup);
+    disposeObject3D(this.editorGroup);
   }
 }

@@ -1,375 +1,293 @@
 /**
- * Blob Evolution - In-Game Arcade HUD
- * Clean top and bottom glassmorphic dock with active evolution indicator,
- * star count, level timer, ability switch carousel, absorption prompt, and mobile touch controls.
+ * Blob Evolution - Live In-Game Telemetry HUD & Mobile Touch Controls
  */
 
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  Pause,
+  RotateCcw,
   Star,
   Clock,
-  RotateCcw,
-  Pause,
-  ArrowUp,
-  Sparkles,
-  Layers,
-  Zap,
-  Volume2,
-  VolumeX,
   Wind,
-  CloudFog,
-  Snowflake,
   Sun,
+  Snowflake,
+  CloudFog,
   Flame,
+  Zap,
+  Sparkles,
+  Repeat,
+  ArrowUp,
 } from 'lucide-react';
-import { ActiveAbilityId, LevelDef, WorldDef, WeatherInfo } from '../types/game';
-import { EVOLUTIONS, COMBINATIONS } from '../data/evolutions';
-import { soundManager } from '../audio/soundManager';
+import { LevelDef, WeatherInfo } from '../types/game';
+import { HudSnapshot } from '../core/GameEngine';
+import { getAbilityMeta } from '../data/evolutions';
+import { DailyMutator } from '../gameplay/DailyChallengeManager';
 
 interface HUDProps {
-  world: WorldDef;
   level: LevelDef;
-  activeAbility: ActiveAbilityId;
-  unlockedAbilities: ActiveAbilityId[];
-  collectedStars: number;
-  totalStars: number;
-  levelTimer: number;
-  currentWeather?: WeatherInfo;
-  absorptionTarget: { id: string; type: string; name: string } | null;
-  onAbsorbClick: () => void;
-  onCycleAbility: () => void;
-  onSelectAbility: (id: ActiveAbilityId) => void;
-  onRestart: () => void;
+  hud: HudSnapshot;
+  dailyMutator: DailyMutator | null;
+  discoveryBanner: { name: string; tier: string; color: string } | null;
   onPause: () => void;
-  onOpenCodex: () => void;
-  onVirtualJoystickMove: (dir: { x: number; y: number }) => void;
-  onVirtualJumpStart: () => void;
-  onVirtualJumpEnd: () => void;
+  onRestart: () => void;
+  onTouchMove: (x: number, z: number) => void;
+  onTouchJump: (held: boolean) => void;
+  onTouchAbsorb: () => void;
+  onTouchSwitch: () => void;
 }
 
+const WeatherIcon: React.FC<{ weather: WeatherInfo }> = ({ weather }) => {
+  switch (weather.type) {
+    case 'snow_flurry':
+      return <Snowflake className="h-4 w-4 text-cyan-300" />;
+    case 'wind_gust':
+      return <Wind className="h-4 w-4 text-sky-300" />;
+    case 'heavy_fog':
+      return <CloudFog className="h-4 w-4 text-slate-300" />;
+    case 'thermal_updraft':
+      return <Flame className="h-4 w-4 text-orange-400" />;
+    default:
+      return <Sun className="h-4 w-4 text-amber-300" />;
+  }
+};
+
 export const HUD: React.FC<HUDProps> = ({
-  world,
   level,
-  activeAbility,
-  unlockedAbilities,
-  collectedStars,
-  totalStars,
-  levelTimer,
-  currentWeather,
-  absorptionTarget,
-  onAbsorbClick,
-  onCycleAbility,
-  onSelectAbility,
-  onRestart,
+  hud,
+  dailyMutator,
+  discoveryBanner,
   onPause,
-  onOpenCodex,
-  onVirtualJoystickMove,
-  onVirtualJumpStart,
-  onVirtualJumpEnd,
+  onRestart,
+  onTouchMove,
+  onTouchJump,
+  onTouchAbsorb,
+  onTouchSwitch,
 }) => {
-  const [isMobile, setIsMobile] = useState(false);
-  const joystickBaseRef = useRef<HTMLDivElement>(null);
-  const [joystickPos, setJoystickPos] = useState({ x: 0, y: 0 });
-  const [isDraggingJoystick, setIsDraggingJoystick] = useState(false);
+  const meta = getAbilityMeta(hud.activeAbility);
+  const padRef = useRef<HTMLDivElement | null>(null);
+  const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
+  const [showMobileControls, setShowMobileControls] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(pointer: coarse)').matches : false
+  );
 
-  useEffect(() => {
-    const checkMobile = () => {
-      setIsMobile('ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 768);
-    };
-    checkMobile();
-    window.addEventListener('resize', checkMobile);
-    return () => window.removeEventListener('resize', checkMobile);
-  }, []);
-
-  const getWeatherIcon = (type?: string) => {
-    switch (type) {
-      case 'wind_gust':
-        return <Wind className="w-4 h-4 text-cyan-400 animate-pulse" />;
-      case 'snow_flurry':
-        return <Snowflake className="w-4 h-4 text-blue-200 animate-spin" style={{ animationDuration: '6s' }} />;
-      case 'heavy_fog':
-        return <CloudFog className="w-4 h-4 text-slate-300" />;
-      case 'thermal_updraft':
-        return <Flame className="w-4 h-4 text-orange-400" />;
-      case 'storm_flux':
-        return <Zap className="w-4 h-4 text-purple-400 animate-bounce" />;
-      default:
-        return <Sun className="w-4 h-4 text-amber-300" />;
-    }
-  };
-
-  // Joystick touch handlers
-  const handleTouchStart = (e: React.TouchEvent) => {
-    setIsDraggingJoystick(true);
-    updateJoystickPos(e.touches[0]);
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (!isDraggingJoystick) return;
-    updateJoystickPos(e.touches[0]);
-  };
-
-  const handleTouchEnd = () => {
-    setIsDraggingJoystick(false);
-    setJoystickPos({ x: 0, y: 0 });
-    onVirtualJoystickMove({ x: 0, y: 0 });
-  };
-
-  const updateJoystickPos = (touch: React.Touch) => {
-    if (!joystickBaseRef.current) return;
-    const rect = joystickBaseRef.current.getBoundingClientRect();
-    const centerX = rect.left + rect.width / 2;
-    const centerY = rect.top + rect.height / 2;
-    const maxRadius = rect.width / 2;
-
-    let dx = touch.clientX - centerX;
-    let dy = touch.clientY - centerY;
+  const handleStickPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!padRef.current) return;
+    const rect = padRef.current.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.36;
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
     const dist = Math.hypot(dx, dy);
-
-    if (dist > maxRadius) {
-      dx = (dx / dist) * maxRadius;
-      dy = (dy / dist) * maxRadius;
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
     }
-
-    setJoystickPos({ x: dx, y: dy });
-    onVirtualJoystickMove({ x: dx / maxRadius, y: dy / maxRadius });
+    setKnobOffset({ x: dx, y: dy });
+    onTouchMove(dx / maxR, dy / maxR);
   };
 
-  const activeDef = activeAbility in COMBINATIONS
-    ? COMBINATIONS[activeAbility as keyof typeof COMBINATIONS]
-    : EVOLUTIONS[activeAbility as keyof typeof EVOLUTIONS];
+  const resetStick = () => {
+    setKnobOffset({ x: 0, y: 0 });
+    onTouchMove(0, 0);
+  };
 
   return (
-    <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-3 md:p-6 select-none z-10">
-      {/* --- TOP BAR --- */}
-      <div className="flex items-center justify-between w-full">
-        {/* World and Level Badge */}
-        <div className="flex items-center gap-2 md:gap-3 pointer-events-auto">
-          <div
-            className="flex items-center gap-2 px-3 py-1.5 md:px-4 md:py-2 rounded-2xl bg-slate-900/80 backdrop-blur-md border border-slate-700/60 shadow-lg"
-            style={{ borderLeftColor: world.color, borderLeftWidth: '4px' }}
-          >
-            <div>
-              <div className="text-[10px] md:text-xs font-bold uppercase tracking-wider text-slate-400">
-                World {world.id} • Level {level.levelNumber}
-              </div>
-              <div className="text-sm md:text-base font-bold text-white font-display">
-                {level.title}
-              </div>
-            </div>
-          </div>
-
-          {/* Dynamic Ambient Weather Badge */}
-          {currentWeather && (
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-5">
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        {/* Left: Level Info & Current Form */}
+        <div className="pointer-events-auto flex flex-col gap-2">
+          <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/92 px-4 py-2.5 shadow-lg">
             <div
-              className="flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-slate-900/80 backdrop-blur-md border border-slate-700/60 shadow-lg"
-              title={`${currentWeather.name}: ${currentWeather.description}`}
-            >
-              {getWeatherIcon(currentWeather.type)}
-              <div className="flex flex-col">
-                <span className="text-[10px] md:text-xs font-bold text-white uppercase tracking-wider leading-none">
-                  {currentWeather.name}
-                </span>
-                {(Math.abs(currentWeather.wind.x) > 0.5 || currentWeather.wind.y > 0.5) && (
-                  <span className="text-[9px] text-cyan-300 font-mono leading-tight">
-                    {Math.abs(currentWeather.wind.x) > 0.5
-                      ? `Wind ${currentWeather.wind.x > 0 ? 'East →' : 'West ←'}`
-                      : 'Updraft ↑'}
+              className="h-3.5 w-3.5 rounded-full shrink-0 border border-white/25"
+              style={{ backgroundColor: meta.color }}
+            />
+            <div>
+              <div className="text-xs font-medium text-slate-400">
+                W{level.worldId} · Stage {level.levelNumber} · {level.title}
+              </div>
+              <div className="text-sm font-bold text-white flex items-center gap-2">
+                <span>{meta.name}</span>
+                {hud.unlockedAbilities.length > 1 && (
+                  <span className="text-xs font-medium text-sky-400">
+                    [Q] Switch ({hud.unlockedAbilities.length})
                   </span>
                 )}
               </div>
             </div>
-          )}
-
-          {/* Hint Badge on Desktop */}
-          <div className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/60 border border-slate-800 text-xs text-slate-300">
-            <span className="text-amber-400 font-bold">Hint:</span> {level.hint}
           </div>
+
+          {dailyMutator && (
+            <div className="inline-flex items-center gap-2 self-start rounded-lg border border-amber-500/40 bg-slate-950/92 px-3 py-1 text-xs font-semibold text-amber-300">
+              <Zap className="h-3.5 w-3.5" />
+              <span>Daily Mutator: {dailyMutator.name}</span>
+            </div>
+          )}
         </div>
 
-        {/* Top-Right Stats & Controls */}
-        <div className="flex items-center gap-2 pointer-events-auto">
-          {/* Stars Collected */}
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-slate-900/80 backdrop-blur-md border border-slate-700/60 shadow-lg">
-            <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
-            <span className="text-xs md:text-sm font-bold text-white font-display">
-              {collectedStars}/{totalStars}
-            </span>
+        {/* Center: Weather Telemetry & Discovery Toast */}
+        <div className="flex flex-col items-center gap-2">
+          <div className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-950/92 px-3.5 py-2 text-xs text-slate-200 shadow-lg">
+            <WeatherIcon weather={hud.weather} />
+            <span className="font-semibold">{hud.weather.name}</span>
+            {(hud.weather.wind.x !== 0 || hud.weather.wind.y !== 0) && (
+              <>
+                <span className="text-slate-600">·</span>
+                <span className="text-sky-300 tabular-nums">
+                  Wind {hud.weather.wind.x !== 0 ? `${hud.weather.wind.x > 0 ? '+' : ''}${hud.weather.wind.x.toFixed(1)}X` : `${hud.weather.wind.y > 0 ? '+' : ''}${hud.weather.wind.y.toFixed(1)}Y`}
+                </span>
+              </>
+            )}
+            {hud.weather.gameplayHint && (
+              <>
+                <span className="text-slate-600 hidden sm:inline">·</span>
+                <span className="text-slate-400 hidden sm:inline">{hud.weather.gameplayHint}</span>
+              </>
+            )}
           </div>
 
-          {/* Timer */}
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-slate-900/80 backdrop-blur-md border border-slate-700/60 shadow-lg">
-            <Clock className="w-4 h-4 text-cyan-400" />
-            <span className="text-xs md:text-sm font-bold text-white font-mono">
-              {levelTimer.toFixed(1)}s
-            </span>
+          {discoveryBanner && (
+            <div
+              className="rounded-xl border border-white/20 bg-slate-950/95 px-5 py-2.5 text-center shadow-xl"
+              style={{ borderColor: discoveryBanner.color }}
+            >
+              <div className="text-[11px] font-bold uppercase tracking-widest text-amber-300">
+                {discoveryBanner.tier === 'trifusion'
+                  ? 'Secret Tri-Fusion Synthesized'
+                  : discoveryBanner.tier === 'legendary'
+                  ? 'Mythic Legendary Evolution'
+                  : discoveryBanner.tier === 'fusion'
+                  ? 'Dual Combination Unlocked'
+                  : 'Element Assimilated'}
+              </div>
+              <div className="text-base font-black text-white">{discoveryBanner.name}</div>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Stars, Par Timer, Controls */}
+        <div className="pointer-events-auto flex items-center gap-2">
+          <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/92 px-3.5 py-2 text-sm shadow-lg">
+            <div className="flex items-center gap-1.5 font-bold text-amber-400 tabular-nums">
+              <Star className="h-4 w-4 fill-amber-400" />
+              <span>
+                {hud.starsCollected}/{hud.totalStars}
+              </span>
+            </div>
+            <span className="text-slate-700">|</span>
+            <div
+              className={`flex items-center gap-1.5 font-semibold tabular-nums ${
+                hud.elapsedTime <= level.timePar ? 'text-emerald-400' : 'text-slate-300'
+              }`}
+            >
+              <Clock className="h-4 w-4" />
+              <span>{hud.elapsedTime.toFixed(1)}s</span>
+              <span className="text-xs text-slate-500">/{level.timePar}s</span>
+            </div>
           </div>
 
-          {/* Restart Level [R] */}
           <button
-            onClick={onRestart}
-            title="Restart Level (R)"
-            className="p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition active:scale-95 shadow-lg"
+            onClick={() => setShowMobileControls((v) => !v)}
+            title="Toggle Touch Controls"
+            className="rounded-xl border border-slate-800 bg-slate-950/92 px-2.5 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800"
           >
-            <RotateCcw className="w-4 h-4" />
+            {showMobileControls ? 'Touch On' : 'Touch'}
           </button>
 
-          {/* Pause Menu [ESC] */}
+          <button
+            onClick={onRestart}
+            title="Restart Stage (R)"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-800 bg-slate-950/92 text-slate-200 hover:bg-slate-800"
+          >
+            <RotateCcw className="h-4 w-4" />
+          </button>
+
           <button
             onClick={onPause}
-            title="Pause Menu (ESC)"
-            className="p-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/60 transition active:scale-95 shadow-lg"
+            title="Pause (ESC)"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-800 bg-slate-950/92 text-slate-200 hover:bg-slate-800"
           >
-            <Pause className="w-4 h-4" />
+            <Pause className="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      {/* --- CENTER ABSORPTION PROMPT --- */}
-      {absorptionTarget && (
-        <div className="self-center pointer-events-auto animate-bounce mb-8">
+      {/* Bottom: Context Prompt, Level Hint & Optional Mobile Virtual Controls */}
+      <div className="flex flex-col items-center gap-3">
+        {hud.nearAbsorbableName && (
           <button
-            onClick={onAbsorbClick}
-            className="flex items-center gap-3 px-5 py-2.5 rounded-full bg-gradient-to-r from-amber-500 to-pink-500 hover:from-amber-400 hover:to-pink-400 text-white font-bold text-sm md:text-base shadow-xl border-2 border-white/40 transition active:scale-95 cursor-pointer"
+            onClick={onTouchAbsorb}
+            className="pointer-events-auto flex items-center gap-2 rounded-xl border border-sky-400 bg-slate-950/95 px-4 py-2 text-sm font-bold text-white shadow-xl"
           >
-            <Sparkles className="w-5 h-5 text-yellow-200" />
-            <span>
-              Absorb <span className="underline decoration-white/60">{absorptionTarget.name}</span>
-            </span>
-            <span className="hidden sm:inline-block px-2 py-0.5 rounded-md bg-black/30 text-xs font-mono">
-              [E]
-            </span>
+            <Sparkles className="h-4 w-4 text-sky-400" />
+            <span>Press E to Absorb {hud.nearAbsorbableName}</span>
           </button>
-        </div>
-      )}
+        )}
 
-      {/* --- BOTTOM DOCK: EVOLUTION & ABILITIES --- */}
-      <div className="flex flex-col items-center gap-2 pointer-events-auto">
-        {/* Active Evolution Pill */}
-        <div className="flex items-center gap-3 px-4 py-2 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-slate-700/80 shadow-2xl">
-          <div
-            className="w-3.5 h-3.5 rounded-full shadow-md"
-            style={{ backgroundColor: activeDef?.color || '#38bdf8' }}
-          />
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs md:text-sm font-black tracking-wide text-white font-display">
-                {activeDef?.name}
-              </span>
-              <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded-md bg-slate-800 text-slate-300">
-                {activeDef?.title || 'Form'}
-              </span>
-            </div>
-            <div className="text-[11px] text-slate-400 hidden sm:block max-w-xs truncate">
-              {activeDef?.description}
-            </div>
+        {hud.isSquishySurface && (
+          <div className="rounded-lg border border-fuchsia-500/40 bg-slate-950/90 px-3 py-1 text-xs font-semibold text-fuchsia-300">
+            Squishy Cushion · Hold Space to Super-Bounce
           </div>
+        )}
 
-          {/* Switch Ability Button */}
-          {unlockedAbilities.length > 1 && (
-            <button
-              onClick={onCycleAbility}
-              className="flex items-center gap-1.5 ml-2 px-2.5 py-1 rounded-xl bg-indigo-600/80 hover:bg-indigo-500 text-white text-xs font-bold transition active:scale-95"
-              title="Cycle Ability (Q)"
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Switch</span>
-              <span className="font-mono text-[10px] bg-black/20 px-1 rounded">[Q]</span>
-            </button>
-          )}
-
-          {/* Codex Button */}
-          <button
-            onClick={onOpenCodex}
-            className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
-            title="Evolution Codex"
-          >
-            <Sparkles className="w-4 h-4 text-amber-400" />
-          </button>
+        <div className="max-w-xl rounded-xl border border-slate-800 bg-slate-950/90 px-4 py-2 text-center text-xs text-slate-300 shadow-lg">
+          {level.hint}
         </div>
 
-        {/* Ability Carousel / Inventory */}
-        {unlockedAbilities.length > 1 && (
-          <div className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-slate-950/80 backdrop-blur-md border border-slate-800 shadow-lg">
-            {unlockedAbilities.map((abId) => {
-              const def = abId in COMBINATIONS
-                ? COMBINATIONS[abId as keyof typeof COMBINATIONS]
-                : EVOLUTIONS[abId as keyof typeof EVOLUTIONS];
-              const isSelected = abId === activeAbility;
+        {showMobileControls && (
+          <div className="pointer-events-auto flex w-full items-end justify-between px-2 pb-1">
+            {/* Virtual Joystick */}
+            <div
+              ref={padRef}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                handleStickPointer(e);
+              }}
+              onPointerMove={(e) => {
+                if (e.buttons > 0) handleStickPointer(e);
+              }}
+              onPointerUp={resetStick}
+              onPointerCancel={resetStick}
+              className="relative flex h-28 w-28 touch-none items-center justify-center rounded-full border-2 border-slate-700 bg-slate-900/90"
+            >
+              <div
+                className="h-11 w-11 rounded-full bg-sky-400 shadow-lg"
+                style={{ transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)` }}
+              />
+            </div>
 
-              return (
-                <button
-                  key={abId}
-                  onClick={() => onSelectAbility(abId)}
-                  className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold transition active:scale-95 ${
-                    isSelected
-                      ? 'bg-slate-800 text-white border border-slate-600 shadow'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
-                  }`}
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-full"
-                    style={{ backgroundColor: def?.color || '#38bdf8' }}
-                  />
-                  <span>{def?.name}</span>
-                </button>
-              );
-            })}
+            {/* Action Buttons */}
+            <div className="flex items-center gap-3">
+              <button
+                onClick={onTouchSwitch}
+                className="flex h-14 w-14 flex-col items-center justify-center rounded-full border border-slate-700 bg-slate-900/95 text-xs font-bold text-slate-200 active:scale-95"
+              >
+                <Repeat className="h-4 w-4 mb-0.5 text-sky-400" />
+                <span>Q</span>
+              </button>
+
+              <button
+                onClick={onTouchAbsorb}
+                className="flex h-14 w-14 flex-col items-center justify-center rounded-full border border-sky-500 bg-slate-900/95 text-xs font-bold text-sky-300 active:scale-95"
+              >
+                <Sparkles className="h-4 w-4 mb-0.5" />
+                <span>E</span>
+              </button>
+
+              <button
+                onPointerDown={() => onTouchJump(true)}
+                onPointerUp={() => onTouchJump(false)}
+                onPointerCancel={() => onTouchJump(false)}
+                className="flex h-20 w-20 flex-col items-center justify-center rounded-full border-2 border-emerald-400 bg-emerald-600 text-sm font-black text-white shadow-xl active:scale-95"
+              >
+                <ArrowUp className="h-6 w-6" />
+                <span>JUMP</span>
+              </button>
+            </div>
           </div>
         )}
       </div>
-
-      {/* --- MOBILE TOUCH CONTROLS OVERLAY --- */}
-      {isMobile && (
-        <div className="fixed inset-x-0 bottom-6 px-6 pointer-events-none flex items-end justify-between z-20">
-          {/* Virtual Analog Joystick */}
-          <div
-            ref={joystickBaseRef}
-            onTouchStart={handleTouchStart}
-            onTouchMove={handleTouchMove}
-            onTouchEnd={handleTouchEnd}
-            className="w-28 h-28 rounded-full bg-slate-900/50 backdrop-blur-md border-2 border-slate-600/50 relative pointer-events-auto touch-none shadow-2xl flex items-center justify-center"
-          >
-            <div
-              className="w-12 h-12 rounded-full bg-gradient-to-tr from-indigo-500 to-cyan-400 shadow-lg border-2 border-white/50"
-              style={{
-                transform: `translate(${joystickPos.x}px, ${joystickPos.y}px)`,
-                transition: isDraggingJoystick ? 'none' : 'transform 0.15s ease-out',
-              }}
-            />
-          </div>
-
-          {/* Action Buttons: Jump & Absorb */}
-          <div className="flex items-center gap-3 pointer-events-auto">
-            {/* Absorb Button */}
-            {absorptionTarget && (
-              <button
-                onClick={onAbsorbClick}
-                className="w-14 h-14 rounded-full bg-gradient-to-r from-amber-500 to-pink-500 text-white font-bold flex flex-col items-center justify-center border-2 border-white/60 shadow-xl active:scale-90 transition"
-              >
-                <Sparkles className="w-5 h-5 text-yellow-200" />
-                <span className="text-[9px] uppercase font-bold">Absorb</span>
-              </button>
-            )}
-
-            {/* Jump Button */}
-            <button
-              onTouchStart={(e) => {
-                e.preventDefault();
-                onVirtualJumpStart();
-              }}
-              onTouchEnd={(e) => {
-                e.preventDefault();
-                onVirtualJumpEnd();
-              }}
-              className="w-18 h-18 rounded-full bg-gradient-to-tr from-cyan-500 to-blue-600 text-white font-bold flex flex-col items-center justify-center border-2 border-white/60 shadow-2xl active:scale-90 transition"
-            >
-              <ArrowUp className="w-7 h-7 text-white stroke-[3]" />
-              <span className="text-[10px] uppercase font-black tracking-wider">JUMP</span>
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

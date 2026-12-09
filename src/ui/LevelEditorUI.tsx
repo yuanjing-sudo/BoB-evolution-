@@ -1,296 +1,378 @@
 /**
- * Blob Evolution - Level Editor UI Overlay
- * Interactive toolbar for placing platforms, absorbable elements, and test-playing custom levels.
+ * Blob Evolution - Interactive 3D Level Workshop UI Sidebar
+ * Includes elevation slider, Undo/Redo, local custom slots, in-app JSON import/export modal (no window.alert/prompt), and Playtest.
  */
 
 import React, { useState } from 'react';
 import {
   Play,
+  Undo2,
+  Redo2,
+  Save,
+  FolderOpen,
+  FileJson,
   Trash2,
-  Download,
-  Upload,
+  Home,
   X,
-  Layers,
-  Sparkles,
-  Star,
-  MapPin,
-  Flame,
-  Snowflake,
-  Shield,
-  Zap,
+  Copy,
+  Check,
 } from 'lucide-react';
-import { EditorTool } from '../core/LevelEditor';
-import { LevelDef } from '../types/game';
+import { LevelDef, CustomLevelSlot } from '../types/game';
+import { LevelEditor, EditorTool } from '../core/LevelEditor';
+import { soundManager } from '../audio/soundManager';
 
 interface LevelEditorUIProps {
-  activeTool: EditorTool;
-  onSelectTool: (tool: EditorTool) => void;
-  onPlaytest: () => void;
-  onClear: () => void;
-  onExport: () => void;
-  onImport: () => void;
-  onExit: () => void;
+  editor: LevelEditor;
+  onPlaytest: (level: LevelDef) => void;
+  onExitMenu: () => void;
 }
+
+const TOOL_GROUPS: {
+  groupName: string;
+  tools: { id: EditorTool; label: string; color: string }[];
+}[] = [
+  {
+    groupName: 'Surfaces',
+    tools: [
+      { id: 'platform_grass', label: 'Grass', color: '#22c55e' },
+      { id: 'platform_stone', label: 'Stone', color: '#94a3b8' },
+      { id: 'platform_ice', label: 'Ice', color: '#22d3ee' },
+      { id: 'platform_metal', label: 'Metal', color: '#64748b' },
+      { id: 'platform_rubber', label: 'Rubber', color: '#ec4899' },
+      { id: 'platform_squishy', label: 'Squishy', color: '#e879f9' },
+      { id: 'platform_lava', label: 'Lava', color: '#f97316' },
+      { id: 'platform_water', label: 'Water', color: '#0284c7' },
+      { id: 'platform_conveyor', label: 'Conveyor', color: '#eab308' },
+    ],
+  },
+  {
+    groupName: 'Absorbables',
+    tools: [
+      { id: 'absorbable_spring', label: 'Spring', color: '#f59e0b' },
+      { id: 'absorbable_metal', label: 'Metal', color: '#cbd5e1' },
+      { id: 'absorbable_ice', label: 'Ice', color: '#22d3ee' },
+      { id: 'absorbable_rubber', label: 'Rubber', color: '#ec4899' },
+      { id: 'absorbable_electric', label: 'Electric', color: '#eab308' },
+      { id: 'absorbable_fire', label: 'Fire', color: '#f97316' },
+      { id: 'absorbable_feather', label: 'Feather', color: '#c084fc' },
+      { id: 'absorbable_magnetic', label: 'Magnet', color: '#6366f1' },
+    ],
+  },
+  {
+    groupName: 'Obstacles & Actors',
+    tools: [
+      { id: 'destructible_wood', label: 'Wood Wall', color: '#b45309' },
+      { id: 'destructible_cracked_stone', label: 'Cracked Stone', color: '#78716c' },
+      { id: 'destructible_ice', label: 'Ice Block', color: '#67e8f9' },
+      { id: 'spring_pad', label: 'Spring Pad', color: '#f59e0b' },
+      { id: 'wind_vent', label: 'Wind Vent', color: '#bae6fd' },
+      { id: 'pressure_plate', label: 'Plate', color: '#f43f5e' },
+      { id: 'electric_switch', label: 'Elec Switch', color: '#facc15' },
+      { id: 'heat_switch', label: 'Heat Switch', color: '#fb923c' },
+      { id: 'enemy_slime', label: 'Slime Foe', color: '#e11d48' },
+      { id: 'star', label: 'Star Orb', color: '#fde047' },
+      { id: 'player_start', label: 'Spawn', color: '#38bdf8' },
+      { id: 'portal', label: 'Exit Portal', color: '#06b6d4' },
+      { id: 'delete', label: 'Erase', color: '#ef4444' },
+    ],
+  },
+];
 
 export const LevelEditorUI: React.FC<LevelEditorUIProps> = ({
-  activeTool,
-  onSelectTool,
+  editor,
   onPlaytest,
-  onClear,
-  onExport,
-  onImport,
-  onExit,
+  onExitMenu,
 }) => {
-  const [activeCategory, setActiveCategory] = useState<'surfaces' | 'items' | 'entities'>('surfaces');
+  const [selectedTool, setSelectedTool] = useState<EditorTool>(editor.currentTool);
+  const [elevation, setElevation] = useState<number>(editor.currentElevation);
+  const [levelTitle, setLevelTitle] = useState<string>(editor.getLevelTitle());
+  const [, setHistoryVersion] = useState(0);
+
+  const [slotsDrawerOpen, setSlotsDrawerOpen] = useState(false);
+  const [savedSlots, setSavedSlots] = useState<CustomLevelSlot[]>(() => editor.loadCustomSlots());
+
+  const [jsonModalMode, setJsonModalMode] = useState<'closed' | 'view'>('closed');
+  const [jsonBuffer, setJsonBuffer] = useState('');
+  const [jsonError, setJsonError] = useState<string | null>(null);
+  const [copiedNotice, setCopiedNotice] = useState(false);
+
+  const selectTool = (tool: EditorTool) => {
+    soundManager.playClick();
+    setSelectedTool(tool);
+    editor.setTool(tool);
+  };
+
+  const handleElevation = (val: number) => {
+    setElevation(val);
+    editor.setElevation(val);
+  };
+
+  const handleSaveSlot = () => {
+    soundManager.playActivate();
+    const updated = editor.saveToLocalSlot(levelTitle);
+    setSavedSlots(updated);
+  };
+
+  const openJsonModal = () => {
+    setJsonError(null);
+    setCopiedNotice(false);
+    setJsonBuffer(editor.exportJSON());
+    setJsonModalMode('view');
+  };
+
+  const handleCopyJson = async () => {
+    try {
+      await navigator.clipboard.writeText(jsonBuffer);
+      setCopiedNotice(true);
+      window.setTimeout(() => setCopiedNotice(false), 1800);
+    } catch {
+      setJsonError('Clipboard copy unavailable; highlight and copy manually.');
+    }
+  };
+
+  const handleImportJson = () => {
+    const ok = editor.importJSON(jsonBuffer);
+    if (ok) {
+      setLevelTitle(editor.getLevelTitle());
+      setJsonModalMode('closed');
+      setJsonError(null);
+      soundManager.playActivate();
+    } else {
+      setJsonError('Invalid level JSON structure.');
+    }
+  };
 
   return (
-    <div className="absolute inset-0 z-30 pointer-events-none flex flex-col justify-between p-4 select-none">
-      {/* Top Header & Actions */}
-      <div className="flex items-center justify-between w-full pointer-events-auto">
-        <div className="flex items-center gap-3 p-2 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-slate-700/80 shadow-xl">
-          <div className="px-3 py-1 rounded-xl bg-indigo-600 font-black text-white text-xs font-display">
-            WORKSHOP
+    <>
+      {/* Left Tool Sidebar */}
+      <div className="fixed top-4 bottom-4 left-4 z-30 flex w-72 flex-col rounded-2xl border border-slate-800 bg-slate-950/95 p-4 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div>
+            <div className="text-xs font-bold uppercase tracking-wider text-violet-400">Workshop 3D</div>
+            <div className="text-[11px] text-slate-400">Left Click Place · Right Drag Orbit</div>
           </div>
-          <span className="text-sm font-bold text-white font-display hidden sm:inline">
-            Stage Architect 3D
-          </span>
-        </div>
-
-        {/* Action Controls */}
-        <div className="flex items-center gap-2 p-1.5 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-slate-700/80 shadow-xl">
           <button
-            onClick={onPlaytest}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition active:scale-95 shadow font-display"
-          >
-            <Play className="w-4 h-4 fill-white" />
-            <span>PLAYTEST</span>
-          </button>
-
-          <button
-            onClick={onExport}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition active:scale-95"
-            title="Export Level Code"
-          >
-            <Download className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={onImport}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition active:scale-95"
-            title="Import Level Code"
-          >
-            <Upload className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={onClear}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-rose-900/80 text-rose-400 hover:text-white transition active:scale-95"
-            title="Clear Canvas"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={onExit}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition active:scale-95"
+            onClick={() => {
+              soundManager.playClick();
+              onExitMenu();
+            }}
             title="Exit Workshop"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-400 hover:text-white"
           >
-            <X className="w-4 h-4" />
+            <Home className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Name & Elevation */}
+        <div className="mt-3 space-y-2.5 border-b border-slate-800 pb-3">
+          <input
+            type="text"
+            value={levelTitle}
+            onChange={(e) => {
+              setLevelTitle(e.target.value);
+              editor.setLevelTitle(e.target.value);
+            }}
+            placeholder="Custom Stage Title"
+            className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white outline-none focus:border-sky-500"
+          />
+
+          <div>
+            <div className="flex items-center justify-between text-xs text-slate-300">
+              <span>Elevation Height (Y)</span>
+              <span className="font-bold text-sky-400 tabular-nums">{elevation}m</span>
+            </div>
+            <input
+              type="range"
+              min={-4}
+              max={12}
+              step={1}
+              value={elevation}
+              onChange={(e) => handleElevation(Number(e.target.value))}
+              className="mt-1 w-full accent-sky-400"
+            />
+          </div>
+
+          <div className="grid grid-cols-4 gap-1.5">
+            <button
+              onClick={() => {
+                editor.undo();
+                setHistoryVersion((v) => v + 1);
+              }}
+              disabled={!editor.canUndo()}
+              title="Undo"
+              className="flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 py-1.5 text-slate-200 disabled:opacity-40 hover:bg-slate-800"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => {
+                editor.redo();
+                setHistoryVersion((v) => v + 1);
+              }}
+              disabled={!editor.canRedo()}
+              title="Redo"
+              className="flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 py-1.5 text-slate-200 disabled:opacity-40 hover:bg-slate-800"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={handleSaveSlot}
+              title="Save Slot"
+              className="flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 py-1.5 text-emerald-400 hover:bg-slate-800"
+            >
+              <Save className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => setSlotsDrawerOpen((v) => !v)}
+              title="Saved Slots"
+              className="flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 py-1.5 text-amber-400 hover:bg-slate-800"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Tool Palette */}
+        <div className="mt-3 flex-1 overflow-y-auto pr-1 space-y-3">
+          {TOOL_GROUPS.map((grp) => (
+            <div key={grp.groupName}>
+              <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                {grp.groupName}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {grp.tools.map((t) => {
+                  const active = selectedTool === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      onClick={() => selectTool(t.id)}
+                      className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-xs font-medium transition-colors ${
+                        active
+                          ? 'border-sky-400 bg-slate-800 text-white'
+                          : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: t.color }} />
+                      <span className="truncate">{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Bottom Actions */}
+        <div className="mt-3 space-y-2 border-t border-slate-800 pt-3">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={openJsonModal}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+            >
+              <FileJson className="h-3.5 w-3.5 text-sky-400" />
+              <span>JSON I/O</span>
+            </button>
+            <button
+              onClick={() => {
+                soundManager.playClick();
+                editor.clearAll();
+                setHistoryVersion((v) => v + 1);
+              }}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 py-2 text-xs font-semibold text-rose-300 hover:bg-slate-800"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Clear</span>
+            </button>
+          </div>
+
+          <button
+            onClick={() => {
+              soundManager.playClick();
+              onPlaytest(editor.compileToLevelDef());
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 py-2.5 text-sm font-black text-slate-950 hover:bg-sky-400"
+          >
+            <Play className="h-4 w-4 fill-current" />
+            <span>Playtest Realm</span>
           </button>
         </div>
       </div>
 
-      {/* Bottom Tool Palette */}
-      <div className="self-center flex flex-col items-center gap-2 pointer-events-auto max-w-2xl w-full">
-        {/* Category Tabs */}
-        <div className="flex items-center gap-2 p-1 rounded-2xl bg-slate-950/80 backdrop-blur-md border border-slate-800">
-          <button
-            onClick={() => setActiveCategory('surfaces')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-              activeCategory === 'surfaces'
-                ? 'bg-slate-800 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Platforms & Hazards
-          </button>
-
-          <button
-            onClick={() => setActiveCategory('items')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-              activeCategory === 'items'
-                ? 'bg-slate-800 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Absorbable Objects
-          </button>
-
-          <button
-            onClick={() => setActiveCategory('entities')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
-              activeCategory === 'entities'
-                ? 'bg-slate-800 text-white shadow'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Goals & Start
-          </button>
+      {/* Saved Custom Slots Drawer */}
+      {slotsDrawerOpen && (
+        <div className="fixed top-4 right-4 z-30 w-72 rounded-2xl border border-slate-800 bg-slate-950/95 p-4 shadow-2xl">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+            <span className="text-sm font-bold text-white">Saved Workshop Slots</span>
+            <button onClick={() => setSlotsDrawerOpen(false)} className="text-slate-400 hover:text-white">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="mt-3 max-h-80 overflow-y-auto space-y-2">
+            {savedSlots.length === 0 ? (
+              <div className="py-4 text-center text-xs text-slate-500">No saved slots yet.</div>
+            ) : (
+              savedSlots.map((slot) => (
+                <div key={slot.id} className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900 p-2.5">
+                  <button
+                    onClick={() => {
+                      editor.loadFromLevelDef(slot.level);
+                      setLevelTitle(slot.name);
+                      setSlotsDrawerOpen(false);
+                      soundManager.playClick();
+                    }}
+                    className="text-left min-w-0 flex-1"
+                  >
+                    <div className="truncate text-xs font-bold text-white">{slot.name}</div>
+                    <div className="text-[10px] text-slate-400">{slot.updatedAt}</div>
+                  </button>
+                  <button
+                    onClick={() => setSavedSlots(editor.deleteCustomSlot(slot.id))}
+                    className="ml-2 text-slate-500 hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
         </div>
+      )}
 
-        {/* Tools in Selected Category */}
-        <div className="flex items-center justify-center gap-2 p-2 rounded-2xl bg-slate-900/90 backdrop-blur-md border border-slate-700/80 shadow-2xl overflow-x-auto w-full">
-          {activeCategory === 'surfaces' && (
-            <>
-              <ToolButton
-                label="Grass"
-                color="#4ade80"
-                active={activeTool === 'platform_grass'}
-                onClick={() => onSelectTool('platform_grass')}
-              />
-              <ToolButton
-                label="Stone"
-                color="#94a3b8"
-                active={activeTool === 'platform_stone'}
-                onClick={() => onSelectTool('platform_stone')}
-              />
-              <ToolButton
-                label="Ice (Slide)"
-                color="#38bdf8"
-                active={activeTool === 'platform_ice'}
-                onClick={() => onSelectTool('platform_ice')}
-              />
-              <ToolButton
-                label="Metal"
-                color="#64748b"
-                active={activeTool === 'platform_metal'}
-                onClick={() => onSelectTool('platform_metal')}
-              />
-              <ToolButton
-                label="Rubber (Bounce)"
-                color="#a3e635"
-                active={activeTool === 'platform_rubber'}
-                onClick={() => onSelectTool('platform_rubber')}
-              />
-              <ToolButton
-                label="Lava (Hazard)"
-                color="#ef4444"
-                active={activeTool === 'platform_lava'}
-                onClick={() => onSelectTool('platform_lava')}
-              />
-            </>
-          )}
-
-          {activeCategory === 'items' && (
-            <>
-              <ToolButton
-                label="Spring"
-                color="#f59e0b"
-                active={activeTool === 'absorbable_spring'}
-                onClick={() => onSelectTool('absorbable_spring')}
-              />
-              <ToolButton
-                label="Metal Anvil"
-                color="#94a3b8"
-                active={activeTool === 'absorbable_metal'}
-                onClick={() => onSelectTool('absorbable_metal')}
-              />
-              <ToolButton
-                label="Ice Crystal"
-                color="#67e8f9"
-                active={activeTool === 'absorbable_ice'}
-                onClick={() => onSelectTool('absorbable_ice')}
-              />
-              <ToolButton
-                label="Rubber Ball"
-                color="#a3e635"
-                active={activeTool === 'absorbable_rubber'}
-                onClick={() => onSelectTool('absorbable_rubber')}
-              />
-              <ToolButton
-                label="Battery"
-                color="#eab308"
-                active={activeTool === 'absorbable_electric'}
-                onClick={() => onSelectTool('absorbable_electric')}
-              />
-              <ToolButton
-                label="Torch"
-                color="#f97316"
-                active={activeTool === 'absorbable_fire'}
-                onClick={() => onSelectTool('absorbable_fire')}
-              />
-              <ToolButton
-                label="Feather"
-                color="#c084fc"
-                active={activeTool === 'absorbable_feather'}
-                onClick={() => onSelectTool('absorbable_feather')}
-              />
-              <ToolButton
-                label="Magnet"
-                color="#6366f1"
-                active={activeTool === 'absorbable_magnetic'}
-                onClick={() => onSelectTool('absorbable_magnetic')}
-              />
-            </>
-          )}
-
-          {activeCategory === 'entities' && (
-            <>
-              <ToolButton
-                label="Player Start"
-                color="#38bdf8"
-                active={activeTool === 'player_start'}
-                onClick={() => onSelectTool('player_start')}
-              />
-              <ToolButton
-                label="Exit Portal"
-                color="#ec4899"
-                active={activeTool === 'portal'}
-                onClick={() => onSelectTool('portal')}
-              />
-              <ToolButton
-                label="Star Fragment"
-                color="#facc15"
-                active={activeTool === 'star'}
-                onClick={() => onSelectTool('star')}
-              />
-              <ToolButton
-                label="Eraser"
-                color="#f43f5e"
-                active={activeTool === 'delete'}
-                onClick={() => onSelectTool('delete')}
-              />
-            </>
-          )}
+      {/* In-App JSON Export / Import Modal */}
+      {jsonModalMode === 'view' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-4">
+          <div className="w-full max-w-xl rounded-2xl border border-slate-800 bg-slate-950 p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="text-base font-black text-white">Level JSON Export & Import</div>
+              <button onClick={() => setJsonModalMode('closed')} className="text-slate-400 hover:text-white">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <textarea
+              value={jsonBuffer}
+              onChange={(e) => setJsonBuffer(e.target.value)}
+              rows={12}
+              className="mt-3 w-full rounded-xl border border-slate-800 bg-slate-900 p-3 font-mono text-xs text-slate-200 outline-none focus:border-sky-500"
+            />
+            {jsonError && <div className="mt-2 text-xs text-rose-400">{jsonError}</div>}
+            <div className="mt-4 flex justify-end gap-2.5">
+              <button
+                onClick={handleCopyJson}
+                className="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-slate-800"
+              >
+                {copiedNotice ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
+                <span>{copiedNotice ? 'Copied' : 'Copy JSON'}</span>
+              </button>
+              <button
+                onClick={handleImportJson}
+                className="rounded-xl bg-sky-500 px-5 py-2 text-xs font-black text-slate-950 hover:bg-sky-400"
+              >
+                Load JSON Into Scene
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
+      )}
+    </>
   );
 };
-
-function ToolButton({
-  label,
-  color,
-  active,
-  onClick,
-}: {
-  label: string;
-  color: string;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition active:scale-95 ${
-        active
-          ? 'bg-slate-800 text-white shadow-md border-2'
-          : 'bg-slate-900/60 hover:bg-slate-800 text-slate-300'
-      }`}
-      style={{ borderColor: active ? color : 'transparent' }}
-    >
-      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: color }} />
-      <span>{label}</span>
-    </button>
-  );
-}

@@ -1,544 +1,554 @@
 /**
- * Blob Evolution - Main Application Entry
- * Full-screen Three.js WebGL game viewport with seamless Poki-style UI,
- * persistent local storage progression, world navigation, boss arenas, workshop editor,
- * endless runner gauntlet, daily challenges, codex, trophies, and cosmetics wardrobe.
+ * Blob Evolution - Master Application Shell & State Orchestrator
  */
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { GameEngine } from './core/GameEngine';
-import { WORLDS } from './data/levels';
-import { BossDef } from './data/bosses';
-import { WorldDef, LevelDef, GameView, ActiveAbilityId, LevelProgress, PlayerStats, CombinationId, WeatherInfo } from './types/game';
-import { HUD } from './ui/HUD';
-import { MainMenu } from './ui/MainMenu';
-import { LevelSelectModal } from './ui/LevelSelectModal';
-import { EvolutionCodex } from './ui/EvolutionCodex';
-import { SandboxMode } from './ui/SandboxMode';
-import { LevelCompleteModal } from './ui/LevelCompleteModal';
-import { PauseModal } from './ui/PauseModal';
-import { BossBattleModal } from './ui/BossBattleModal';
-import { AchievementsModal } from './ui/AchievementsModal';
-import { SkinsWardrobe } from './ui/SkinsWardrobe';
-import { DailyChallengeModal } from './ui/DailyChallengeModal';
-import { LevelEditorUI } from './ui/LevelEditorUI';
-import { EndlessRunnerUI } from './ui/EndlessRunnerUI';
+import React, { useEffect, useRef, useState } from 'react';
+import { GameEngine, HudSnapshot } from './core/GameEngine';
+import { LevelEditor } from './core/LevelEditor';
+import { BossHudStatus } from './core/BossFightController';
+import { WORLDS, BONUS_MASTER_TRIALS } from './data/levels';
+import { getAbilityMeta } from './data/evolutions';
+import { ActiveAbilityId, GameView, LevelDef, WeatherType, WorldDef } from './types/game';
+import { saveManager, ExtendedSaveProgress } from './gameplay/SaveManager';
+import { achievementManager } from './gameplay/AchievementManager';
+import { dailyChallengeManager, DailyMutator } from './gameplay/DailyChallengeManager';
 import { soundManager } from './audio/soundManager';
 import { advancedMusicSynth } from './audio/advancedMusicSynth';
-import { achievementManager } from './gameplay/AchievementManager';
 
-const STORAGE_KEY = 'blob_evolution_save_v1';
+import { MainMenu } from './ui/MainMenu';
+import { HUD } from './ui/HUD';
+import { BossHUD } from './ui/BossHUD';
+import { AchievementToast } from './ui/AchievementToast';
+import { LevelSelectModal } from './ui/LevelSelectModal';
+import { LevelCompleteModal } from './ui/LevelCompleteModal';
+import { PauseModal } from './ui/PauseModal';
+import { EvolutionCodex } from './ui/EvolutionCodex';
+import { SandboxMode } from './ui/SandboxMode';
+import { BossBattleModal } from './ui/BossBattleModal';
+import { EndlessRunnerUI } from './ui/EndlessRunnerUI';
+import { LevelEditorUI } from './ui/LevelEditorUI';
+import { DailyChallengeModal } from './ui/DailyChallengeModal';
+import { SkinsWardrobe } from './ui/SkinsWardrobe';
+import { AchievementsModal } from './ui/AchievementsModal';
+import { HowToPlayModal } from './ui/HowToPlayModal';
 
 export default function App() {
-  const canvasMountRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
 
-  // View state
-  const [currentView, setCurrentView] = useState<GameView | 'editor' | 'endless'>('menu');
-  const [isPaused, setIsPaused] = useState<boolean>(false);
-  const [showCodex, setShowCodex] = useState<boolean>(false);
-  const [showLevelSelect, setShowLevelSelect] = useState<boolean>(false);
-  const [showBossModal, setShowBossModal] = useState<boolean>(false);
-  const [showAchievements, setShowAchievements] = useState<boolean>(false);
-  const [showWardrobe, setShowWardrobe] = useState<boolean>(false);
-  const [showDaily, setShowDaily] = useState<boolean>(false);
-
-  // Active level state
+  const [view, setView] = useState<GameView>('menu');
+  const [progress, setProgress] = useState<ExtendedSaveProgress>(() => saveManager.loadProgress());
   const [activeWorld, setActiveWorld] = useState<WorldDef>(WORLDS[0]);
   const [activeLevel, setActiveLevel] = useState<LevelDef>(WORLDS[0].levels[0]);
-  const [activeAbility, setActiveAbility] = useState<ActiveAbilityId>('normal');
-  const [unlockedAbilities, setUnlockedAbilities] = useState<ActiveAbilityId[]>(['normal']);
-  const [collectedStarsCount, setCollectedStarsCount] = useState<number>(0);
-  const [absorptionTarget, setAbsorptionTarget] = useState<{ id: string; type: string; name: string } | null>(null);
-  const [levelTimer, setLevelTimer] = useState<number>(0);
-  const [currentWeather, setCurrentWeather] = useState<WeatherInfo | undefined>(undefined);
+  const [dailyMutator, setDailyMutator] = useState<DailyMutator | null>(null);
+  const [isDailyRun, setIsDailyRun] = useState(false);
+  const [isBonusTrial, setIsBonusTrial] = useState(false);
+  const [isCustomPlaytest, setIsCustomPlaytest] = useState(false);
 
-  // Endless Runner state
-  const [endlessDistance, setEndlessDistance] = useState<number>(0);
-  const [endlessScore, setEndlessScore] = useState<number>(0);
-  const [endlessHighScore, setEndlessHighScore] = useState<number>(0);
-  const [isEndlessGameOver, setIsEndlessGameOver] = useState<boolean>(false);
+  // Refs synced immediately so GameEngine callbacks never hit stale closures
+  const activeWorldRef = useRef(activeWorld);
+  const activeLevelRef = useRef(activeLevel);
+  const viewRef = useRef(view);
+  const isDailyRunRef = useRef(isDailyRun);
+  const isBonusTrialRef = useRef(isBonusTrial);
+  const isCustomPlaytestRef = useRef(isCustomPlaytest);
+  const dailyMutatorRef = useRef(dailyMutator);
 
-  // Level Editor state
-  const [editorTool, setEditorTool] = useState<any>('platform_grass');
+  activeWorldRef.current = activeWorld;
+  activeLevelRef.current = activeLevel;
+  viewRef.current = view;
+  isDailyRunRef.current = isDailyRun;
+  isBonusTrialRef.current = isBonusTrial;
+  isCustomPlaytestRef.current = isCustomPlaytest;
+  dailyMutatorRef.current = dailyMutator;
 
-  // Victory modal state
-  const [levelCompleteStats, setLevelCompleteStats] = useState<{
-    timeTaken: number;
-    starsEarned: number;
-    collectedCount: number;
+  const [hud, setHud] = useState<HudSnapshot>({
+    activeAbility: 'normal',
+    unlockedAbilities: ['normal'],
+    absorbedCount: 0,
+    starsCollected: 0,
+    totalStars: 3,
+    elapsedTime: 0,
+    nearAbsorbableName: null,
+    nearAbsorbableId: null,
+    weather: {
+      type: 'clear',
+      name: 'Sunny Spring Day',
+      description: 'Calm conditions.',
+      icon: 'Sun',
+      wind: { x: 0, y: 0, z: 0 },
+      fogNear: 35,
+      fogFar: 95,
+      intensity: 0.1,
+    },
+    isSquishySurface: false,
+  });
+
+  const [discoveryBanner, setDiscoveryBanner] = useState<{
+    name: string;
+    tier: string;
+    color: string;
   } | null>(null);
+  const discoveryTimerRef = useRef<number | null>(null);
 
-  // Audio settings
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
-  const [musicEnabled, setMusicEnabled] = useState<boolean>(true);
-
-  // Persistent progress
-  const [levelProgress, setLevelProgress] = useState<Record<string, LevelProgress>>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return parsed.levels || {};
-      }
-    } catch {
-      // Fallback
-    }
-    return {
-      w1_l1: { unlocked: true, completed: false, starsEarned: 0, bestTime: null, collectedStarIds: [] },
-    };
+  const [completionInfo, setCompletionInfo] = useState<{ stars: number; timeTaken: number } | null>(null);
+  const [bossStatus, setBossStatus] = useState<BossHudStatus | null>(null);
+  const [endlessStats, setEndlessStats] = useState({
+    distance: 0,
+    score: 0,
+    combo: 1.0,
+    isGameOver: false,
+    highScore: 0,
   });
+  const [activeEditor, setActiveEditor] = useState<LevelEditor | null>(null);
+  const [, setAchievementVersion] = useState(0);
 
-  // Player overall stats
-  const [stats, setStats] = useState<PlayerStats>(() => {
-    let stars = 0;
-    let completed = 0;
-    Object.values(levelProgress).forEach((lvl) => {
-      stars += lvl.starsEarned;
-      if (lvl.completed) completed++;
-    });
-    return {
-      totalAbsorptions: 0,
-      totalEvolutions: 0,
-      totalCombinations: 0,
-      starsCollected: stars,
-      levelsCompleted: completed,
-    };
-  });
-
-  // Save to localStorage
-  const saveProgress = useCallback((newLevels: Record<string, LevelProgress>) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ levels: newLevels }));
-    } catch {
-      // Ignore
-    }
+  // Sync audio initial prefs
+  useEffect(() => {
+    soundManager.setSoundEnabled(progress.soundEnabled);
+    soundManager.setMusicEnabled(progress.musicEnabled);
   }, []);
 
-  // Initialize GameEngine once
   useEffect(() => {
-    if (!canvasMountRef.current) return;
+    const unsub = achievementManager.subscribe(() => setAchievementVersion((v) => v + 1));
+    return unsub;
+  }, []);
 
-    const engine = new GameEngine(canvasMountRef.current, {
-      onLevelComplete: (statsData) => {
-        setLevelCompleteStats(statsData);
-
-        // Record achievement progress
-        achievementManager.recordProgress('first_absorb');
-        achievementManager.recordProgress('stars_10', statsData.starsEarned);
-        achievementManager.recordProgress('stars_50', statsData.starsEarned);
-        achievementManager.recordProgress('stars_100', statsData.starsEarned);
-
-        if (statsData.timeTaken <= activeLevel.timePar) {
-          achievementManager.recordProgress('par_beat_5');
-          achievementManager.recordProgress('par_beat_20');
-        }
-
-        // Update progress in state & storage
-        setLevelProgress((prev) => {
-          const current = prev[activeLevel.id] || {
-            unlocked: true,
-            completed: false,
-            starsEarned: 0,
-            bestTime: null,
-            collectedStarIds: [],
-          };
-
-          const updatedCurrent: LevelProgress = {
-            ...current,
-            completed: true,
-            starsEarned: Math.max(current.starsEarned, statsData.starsEarned),
-            bestTime: current.bestTime !== null ? Math.min(current.bestTime, statsData.timeTaken) : statsData.timeTaken,
-          };
-
-          // Find and unlock next level in sequence
-          const updated = { ...prev, [activeLevel.id]: updatedCurrent };
-          const currentIndex = activeWorld.levels.findIndex((l) => l.id === activeLevel.id);
-          if (currentIndex !== -1 && currentIndex < activeWorld.levels.length - 1) {
-            const nextLvl = activeWorld.levels[currentIndex + 1];
-            if (!updated[nextLvl.id]) {
-              updated[nextLvl.id] = { unlocked: true, completed: false, starsEarned: 0, bestTime: null, collectedStarIds: [] };
-            } else {
-              updated[nextLvl.id].unlocked = true;
-            }
-          } else if (activeWorld.id < WORLDS.length) {
-            const nextWorld = WORLDS[activeWorld.id];
-            if (nextWorld && nextWorld.levels[0]) {
-              const firstId = nextWorld.levels[0].id;
-              if (!updated[firstId]) {
-                updated[firstId] = { unlocked: true, completed: false, starsEarned: 0, bestTime: null, collectedStarIds: [] };
-              } else {
-                updated[firstId].unlocked = true;
-              }
-            }
-          }
-
-          saveProgress(updated);
-          return updated;
-        });
-
-        // Update total stats
-        setStats((prev) => ({
-          ...prev,
-          levelsCompleted: prev.levelsCompleted + 1,
-          starsCollected: prev.starsCollected + statsData.starsEarned,
-        }));
-      },
-
-      onEvolutionChanged: (abilityId) => {
-        setActiveAbility(abilityId);
-        setUnlockedAbilities((prev) => (prev.includes(abilityId) ? prev : [...prev, abilityId]));
-        achievementManager.recordProgress('all_eight_evolutions');
-      },
-
-      onCombinationDiscovered: () => {
-        setStats((prev) => ({ ...prev, totalCombinations: prev.totalCombinations + 1 }));
-        achievementManager.recordProgress('first_fusion');
-        achievementManager.recordProgress('all_six_fusions');
-      },
-
-      onStarCollected: (collectedCount) => {
-        setCollectedStarsCount(collectedCount);
-      },
-
-      onAbsorptionTargetChange: (target) => {
-        setAbsorptionTarget(target);
-      },
-
-      onPlayerReset: () => {
-        setCollectedStarsCount(0);
-        setLevelTimer(0);
-      },
-
-      onWeatherChanged: (weather) => {
-        setCurrentWeather(weather);
-      },
-    });
-
+  // Initialize Three.js GameEngine once
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const engine = new GameEngine(containerRef.current);
     engineRef.current = engine;
-    engine.loadLevel(activeWorld, activeLevel);
 
-    // Sync timer & endless ticker
-    const timerInterval = setInterval(() => {
-      if (engineRef.current && !engineRef.current.isPaused) {
-        setLevelTimer(engineRef.current.levelTimer);
-        if (engineRef.current.isEndlessMode && engineRef.current.endlessRunner) {
-          setEndlessDistance(engineRef.current.endlessRunner.distanceTraveled);
-          setEndlessScore(engineRef.current.endlessRunner.score);
-        }
+    // Preview background world on initial mount
+    engine.loadLevel(WORLDS[0].levels[0], WORLDS[0], { sandbox: false, ghost: false });
+    engine.setPaused(true);
+    advancedMusicSynth.playSong('menu');
+
+    engine.onHudUpdate = (snap) => setHud(snap);
+
+    engine.onAbilityChanged = (ability, _unlocked, isNewDiscovery, tier) => {
+      const next = saveManager.unlockEvolution(ability);
+      setProgress(next);
+
+      if (tier === 'trifusion') achievementManager.recordUniqueTriFusion(ability);
+      else if (tier === 'legendary') achievementManager.recordUniqueLegendary(ability);
+      else if (tier === 'fusion') achievementManager.recordUniqueFusion(ability);
+      else achievementManager.recordUniqueEvolution(ability);
+
+      if (isNewDiscovery) {
+        const meta = getAbilityMeta(ability);
+        setDiscoveryBanner({ name: meta.name, tier: meta.tier, color: meta.color });
+        if (discoveryTimerRef.current) window.clearTimeout(discoveryTimerRef.current);
+        discoveryTimerRef.current = window.setTimeout(() => setDiscoveryBanner(null), 2600);
       }
-    }, 100);
+    };
+
+    engine.onDestructibleBroken = () => {
+      achievementManager.recordProgress('shatter_walls_10', 1);
+      achievementManager.recordProgress('shatter_walls_35', 1);
+    };
+
+    engine.onEnemyDefeated = (count) => {
+      achievementManager.recordProgress('defeat_enemies_10', count);
+    };
+
+    engine.onTenSecondGlide = () => {
+      achievementManager.recordProgress('glide_flight_master', 1);
+    };
+
+    engine.onLevelComplete = (stars, timeTaken) => {
+      const lvl = activeLevelRef.current;
+
+      if (isDailyRunRef.current) {
+        dailyChallengeManager.completeDaily(
+          timeTaken,
+          lvl.title,
+          dailyMutatorRef.current?.name || 'Daily Mutator'
+        );
+        achievementManager.recordProgress('daily_challenger', 1);
+      }
+
+      if (!isCustomPlaytestRef.current) {
+        const updated = saveManager.completeLevel(lvl.id, stars, timeTaken, isBonusTrialRef.current);
+        setProgress(updated);
+        achievementManager.recordTotalStars(updated.totalStars);
+
+        if (timeTaken <= lvl.timePar) {
+          achievementManager.recordParTimeBeat(lvl.id);
+        }
+        const clearedCampaign = Object.keys(updated.completedLevels).length;
+        if (clearedCampaign >= 32) {
+          achievementManager.recordProgress('campaign_64_clear', clearedCampaign);
+        }
+        const clearedTrials = Object.keys(updated.completedTrials).length;
+        if (clearedTrials >= 3) achievementManager.recordProgress('trial_conqueror_3', clearedTrials);
+        if (clearedTrials >= 12) achievementManager.recordProgress('trial_conqueror_12', clearedTrials);
+      }
+
+      setCompletionInfo({ stars, timeTaken });
+      setView('level_complete');
+    };
+
+    engine.onPauseRequested = () => {
+      const v = viewRef.current;
+      if (v === 'playing' || v === 'boss_battle') {
+        engine.setPaused(true);
+        setView('paused');
+      } else if (v === 'paused') {
+        engine.setPaused(false);
+        setView(engine.bossController ? 'boss_battle' : 'playing');
+      }
+    };
+
+    engine.onBossStatus = (status) => setBossStatus(status);
+
+    engine.onBossDefeated = (bossId, timeTaken) => {
+      const updated = saveManager.recordBossDefeated(bossId);
+      setProgress(updated);
+      const achMap: Record<string, string> = {
+        cryo_goliath: 'boss_cryo_defeat',
+        ferro_dreadnought: 'boss_ferro_defeat',
+        ignis_rex: 'boss_ignis_defeat',
+        aetherion: 'boss_aetherion_defeat',
+        void_chronarch: 'boss_chronarch_defeat',
+      };
+      if (achMap[bossId]) achievementManager.recordProgress(achMap[bossId], 1);
+      setCompletionInfo({ stars: 3, timeTaken: timeTaken || 45 });
+      setView('level_complete');
+    };
+
+    engine.onEndlessUpdate = (distance, score, combo, isGameOver, highScore) => {
+      achievementManager.recordEndlessDistance(distance);
+      setEndlessStats({ distance, score, combo, isGameOver, highScore });
+    };
 
     return () => {
-      clearInterval(timerInterval);
+      if (discoveryTimerRef.current) window.clearTimeout(discoveryTimerRef.current);
       engine.dispose();
+      engineRef.current = null;
     };
-  }, []); // Run once on mount
+  }, []);
 
-  // Key listener for ESC pause toggle
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Escape') {
-        if (showCodex) setShowCodex(false);
-        else if (showLevelSelect) setShowLevelSelect(false);
-        else if (showBossModal) setShowBossModal(false);
-        else if (showAchievements) setShowAchievements(false);
-        else if (showWardrobe) setShowWardrobe(false);
-        else if (showDaily) setShowDaily(false);
-        else if (currentView === 'playing') togglePause();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showCodex, showLevelSelect, showBossModal, showAchievements, showWardrobe, showDaily, currentView, isPaused]);
-
-  // Audio Toggles
-  const handleToggleSound = () => {
-    const next = !soundEnabled;
-    setSoundEnabled(next);
-    soundManager.setSoundEnabled(next);
-  };
-
-  const handleToggleMusic = () => {
-    const next = !musicEnabled;
-    setMusicEnabled(next);
-    soundManager.setMusicEnabled(next);
-    advancedMusicSynth.setEnabled(next);
-  };
-
-  // Level Navigation
-  const startLevel = (world: WorldDef, level: LevelDef) => {
+  const launchLevel = (
+    world: WorldDef,
+    level: LevelDef,
+    options?: { daily?: DailyMutator | null; trial?: boolean; customPlaytest?: boolean }
+  ) => {
+    const engine = engineRef.current;
+    if (!engine) return;
     setActiveWorld(world);
     setActiveLevel(level);
-    setCurrentView('playing');
-    setIsPaused(false);
-    setLevelCompleteStats(null);
-    setShowLevelSelect(false);
-    setShowCodex(false);
-    setShowBossModal(false);
-    setShowDaily(false);
-    setCollectedStarsCount(0);
-
-    if (engineRef.current) {
-      engineRef.current.isPaused = false;
-      engineRef.current.loadLevel(world, level);
-      setActiveAbility('normal');
-      setUnlockedAbilities(['normal']);
-    }
+    setIsDailyRun(Boolean(options?.daily));
+    setDailyMutator(options?.daily ?? null);
+    setIsBonusTrial(Boolean(options?.trial));
+    setIsCustomPlaytest(Boolean(options?.customPlaytest));
+    setBossStatus(null);
+    setCompletionInfo(null);
+    setDiscoveryBanner(null);
+    engine.loadLevel(level, world, { sandbox: false, ghost: !options?.customPlaytest, dailyMutator: options?.daily ?? null });
+    setView('playing');
   };
 
-  const handleNextLevel = () => {
-    const currentIndex = activeWorld.levels.findIndex((l) => l.id === activeLevel.id);
-    if (currentIndex !== -1 && currentIndex < activeWorld.levels.length - 1) {
-      startLevel(activeWorld, activeWorld.levels[currentIndex + 1]);
-    } else if (activeWorld.id < WORLDS.length) {
-      const nextWorld = WORLDS[activeWorld.id];
-      if (nextWorld && nextWorld.levels[0]) {
-        startLevel(nextWorld, nextWorld.levels[0]);
+  const handleContinueCampaign = () => {
+    for (const w of WORLDS) {
+      for (const l of w.levels) {
+        if (!progress.completedLevels[l.id]) {
+          launchLevel(w, l);
+          return;
+        }
       }
     }
-  };
-
-  const handleRestartLevel = () => {
-    setLevelCompleteStats(null);
-    setIsPaused(false);
-    if (engineRef.current) {
-      engineRef.current.isPaused = false;
-      engineRef.current.restartLevel();
-      setActiveAbility('normal');
-    }
-  };
-
-  const togglePause = () => {
-    const next = !isPaused;
-    setIsPaused(next);
-    if (engineRef.current) {
-      engineRef.current.isPaused = next;
-    }
-  };
-
-  const handleStartBoss = (bossDef: BossDef) => {
-    setShowBossModal(false);
-    setCurrentView('playing');
-    setIsPaused(false);
-    if (engineRef.current) {
-      engineRef.current.loadBossArena(bossDef);
-    }
+    launchLevel(WORLDS[0], WORLDS[0].levels[0]);
   };
 
   const handleStartEndless = () => {
-    setCurrentView('endless');
-    setIsPaused(false);
-    setIsEndlessGameOver(false);
-    if (engineRef.current) {
-      engineRef.current.startEndlessMode();
+    const engine = engineRef.current;
+    if (!engine) return;
+    setIsDailyRun(false);
+    setIsBonusTrial(false);
+    setIsCustomPlaytest(false);
+    setDailyMutator(null);
+    setBossStatus(null);
+    setEndlessStats({ distance: 0, score: 0, combo: 1.0, isGameOver: false, highScore: 0 });
+    engine.startEndlessMode(WORLDS[0]);
+    setView('endless_runner');
+  };
+
+  const handleStartSandbox = () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    setActiveWorld(WORLDS[0]);
+    setActiveLevel(WORLDS[0].levels[6]);
+    setIsDailyRun(false);
+    setIsBonusTrial(false);
+    setDailyMutator(null);
+    engine.enterSandboxMode(WORLDS[0], WORLDS[0].levels[6]);
+    setView('sandbox');
+  };
+
+  const handleOpenWorkshop = () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const editor = engine.enterEditorMode();
+    setActiveEditor(editor);
+    setView('level_editor');
+  };
+
+  const handleStartBoss = (bossId: string) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const bossWorldMap: Record<string, number> = {
+      cryo_goliath: 2,
+      ferro_dreadnought: 3,
+      ignis_rex: 4,
+      aetherion: 6,
+      void_chronarch: 8,
+    };
+    const wId = bossWorldMap[bossId] || 1;
+    const w = WORLDS.find((x) => x.id === wId) || WORLDS[0];
+    setActiveWorld(w);
+    setIsDailyRun(false);
+    setIsBonusTrial(false);
+    setIsCustomPlaytest(false);
+    setDailyMutator(null);
+    engine.startBossBattle(bossId, w);
+    setView('boss_battle');
+  };
+
+  const computeHasNextStage = (): boolean => {
+    if (isCustomPlaytest || isDailyRun || bossStatus) return false;
+    if (isBonusTrial) {
+      const idx = BONUS_MASTER_TRIALS.findIndex((t) => t.id === activeLevel.id);
+      return idx >= 0 && idx < BONUS_MASTER_TRIALS.length - 1;
+    }
+    const wIdx = WORLDS.findIndex((w) => w.id === activeWorld.id);
+    if (wIdx < 0) return false;
+    const lIdx = activeWorld.levels.findIndex((l) => l.id === activeLevel.id);
+    return lIdx < activeWorld.levels.length - 1 || wIdx < WORLDS.length - 1;
+  };
+
+  const handleNextLevel = () => {
+    if (isBonusTrial) {
+      const idx = BONUS_MASTER_TRIALS.findIndex((t) => t.id === activeLevel.id);
+      const nextTrial = BONUS_MASTER_TRIALS[idx + 1];
+      if (nextTrial) {
+        const w = WORLDS.find((x) => x.id === nextTrial.worldId) || WORLDS[0];
+        launchLevel(w, nextTrial, { trial: true });
+        return;
+      }
+    }
+    const wIdx = WORLDS.findIndex((w) => w.id === activeWorld.id);
+    const lIdx = activeWorld.levels.findIndex((l) => l.id === activeLevel.id);
+    if (lIdx + 1 < activeWorld.levels.length) {
+      launchLevel(activeWorld, activeWorld.levels[lIdx + 1]);
+    } else if (wIdx + 1 < WORLDS.length) {
+      const nextWorld = WORLDS[wIdx + 1];
+      launchLevel(nextWorld, nextWorld.levels[0]);
+    } else {
+      handleExitToMenu();
     }
   };
 
+  const handleExitToMenu = () => {
+    const engine = engineRef.current;
+    if (engine) {
+      engine.exitEditorMode();
+      engine.setPaused(true);
+      advancedMusicSynth.playSong('menu');
+    }
+    setActiveEditor(null);
+    setBossStatus(null);
+    setCompletionInfo(null);
+    setDailyMutator(null);
+    setView('menu');
+  };
+
+  const handleToggleSound = () => {
+    const next = !progress.soundEnabled;
+    soundManager.setSoundEnabled(next);
+    setProgress(saveManager.setSoundEnabled(next));
+  };
+
+  const handleToggleMusic = () => {
+    const next = !progress.musicEnabled;
+    soundManager.setMusicEnabled(next);
+    setProgress(saveManager.setMusicEnabled(next));
+  };
+
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-slate-950 font-sans">
-      {/* 3D WebGL Canvas Container */}
-      <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
+    <div className="relative h-screen w-screen overflow-hidden bg-slate-950">
+      {/* Dedicated Three.js Canvas Mount */}
+      <div ref={containerRef} className="absolute inset-0 h-full w-full" />
 
-      {/* --- HUD OVERLAY (When playing campaign) --- */}
-      {currentView === 'playing' && !isPaused && (
-        <HUD
-          world={activeWorld}
-          level={activeLevel}
-          activeAbility={activeAbility}
-          unlockedAbilities={unlockedAbilities}
-          collectedStars={collectedStarsCount}
-          totalStars={activeLevel.stars.length}
-          levelTimer={levelTimer}
-          currentWeather={currentWeather}
-          absorptionTarget={absorptionTarget}
-          onAbsorbClick={() => engineRef.current?.tryAbsorbNearby()}
-          onCycleAbility={() => engineRef.current?.cycleAbility()}
-          onSelectAbility={(id) => engineRef.current?.setAbility(id)}
-          onRestart={handleRestartLevel}
-          onPause={togglePause}
-          onOpenCodex={() => setShowCodex(true)}
-          onVirtualJoystickMove={(dir) => {
-            if (engineRef.current) engineRef.current.virtualJoystick = dir;
-          }}
-          onVirtualJumpStart={() => {
-            if (engineRef.current) {
-              engineRef.current.virtualJump = true;
-              engineRef.current.requestJump();
-              soundManager.playJump(activeAbility);
-            }
-          }}
-          onVirtualJumpEnd={() => {
-            if (engineRef.current) engineRef.current.virtualJump = false;
-          }}
-        />
-      )}
-
-      {/* --- LEVEL EDITOR WORKSHOP OVERLAY --- */}
-      {currentView === 'editor' && (
-        <LevelEditorUI
-          activeTool={editorTool}
-          onSelectTool={(tool) => setEditorTool(tool)}
-          onPlaytest={() => {
-            setCurrentView('playing');
-            if (engineRef.current?.levelEditor) {
-              engineRef.current.loadLevel(activeWorld, engineRef.current.levelEditor.currentLevel);
-            }
-          }}
-          onClear={() => engineRef.current?.levelEditor?.clearAll()}
-          onExport={() => {
-            const json = engineRef.current?.levelEditor?.exportLevelJSON();
-            if (json) {
-              navigator.clipboard?.writeText(json);
-              alert('Custom Level Code copied to clipboard!');
-            }
-          }}
-          onImport={() => {
-            const code = prompt('Paste Level JSON code:');
-            if (code && engineRef.current?.levelEditor) {
-              engineRef.current.levelEditor.importLevelJSON(code);
-            }
-          }}
-          onExit={() => setCurrentView('menu')}
-        />
-      )}
-
-      {/* --- ENDLESS RUNNER OVERLAY --- */}
-      {currentView === 'endless' && (
-        <EndlessRunnerUI
-          distance={endlessDistance}
-          score={endlessScore}
-          comboMultiplier={1.5}
-          highScore={endlessHighScore}
-          isGameOver={isEndlessGameOver}
-          onRestart={handleStartEndless}
-          onExit={() => setCurrentView('menu')}
-        />
-      )}
-
-      {/* --- SANDBOX MODE OVERLAY --- */}
-      {currentView === 'sandbox' && (
-        <SandboxMode
-          activeAbility={activeAbility}
-          onSelectAbility={(id) => {
-            setActiveAbility(id);
-            engineRef.current?.setAbility(id);
-          }}
-          onRestart={handleRestartLevel}
-          onExit={() => setCurrentView('menu')}
-        />
-      )}
-
-      {/* --- MAIN MENU --- */}
-      {currentView === 'menu' && (
+      {/* Main Title Screen */}
+      {view === 'menu' && (
         <MainMenu
-          onStartGame={() => startLevel(activeWorld, activeLevel)}
-          onOpenLevelSelect={() => setShowLevelSelect(true)}
-          onOpenCodex={() => setShowCodex(true)}
-          onOpenSandbox={() => {
-            setCurrentView('sandbox');
-            if (engineRef.current) engineRef.current.isPaused = false;
-          }}
-          onOpenBossBattles={() => setShowBossModal(true)}
-          onOpenLevelEditor={() => setCurrentView('editor')}
-          onOpenEndless={handleStartEndless}
-          onOpenDaily={() => setShowDaily(true)}
-          onOpenAchievements={() => setShowAchievements(true)}
-          onOpenWardrobe={() => setShowWardrobe(true)}
-          stats={stats}
-          soundEnabled={soundEnabled}
-          musicEnabled={musicEnabled}
+          onStartPlay={handleContinueCampaign}
+          onNavigate={(v) => setView(v)}
+          onStartEndless={handleStartEndless}
+          onStartSandbox={handleStartSandbox}
+          onOpenWorkshop={handleOpenWorkshop}
+          totalStars={progress.totalStars}
+          completedCount={Object.keys(progress.completedLevels).length}
+          trialCount={Object.keys(progress.completedTrials).length}
+          unlockedCount={progress.unlockedEvolutions.length}
+          achievementCount={achievementManager.getUnlockedCount()}
+          dailyCompleted={dailyChallengeManager.hasCompletedToday()}
+          dailyStreak={dailyChallengeManager.getStreak()}
+          soundEnabled={progress.soundEnabled}
+          musicEnabled={progress.musicEnabled}
           onToggleSound={handleToggleSound}
           onToggleMusic={handleToggleMusic}
         />
       )}
 
-      {/* --- MODAL DIALOGS --- */}
-      {showLevelSelect && (
-        <LevelSelectModal
-          onSelectLevel={startLevel}
-          onClose={() => setShowLevelSelect(false)}
-          levelProgress={levelProgress}
-        />
-      )}
-
-      {showBossModal && (
-        <BossBattleModal
-          onClose={() => setShowBossModal(false)}
-          onStartBoss={handleStartBoss}
-        />
-      )}
-
-      {showAchievements && (
-        <AchievementsModal
-          onClose={() => setShowAchievements(false)}
-        />
-      )}
-
-      {showWardrobe && (
-        <SkinsWardrobe
-          onClose={() => setShowWardrobe(false)}
-          starsCollected={stats.starsCollected}
-          onEquipChange={() => {}}
-        />
-      )}
-
-      {showDaily && (
-        <DailyChallengeModal
-          onClose={() => setShowDaily(false)}
-          onStartDaily={startLevel}
-        />
-      )}
-
-      {showCodex && (
-        <EvolutionCodex
-          onClose={() => setShowCodex(false)}
-          discoveredAbilities={unlockedAbilities}
-          onSelectFormForSandbox={(id) => {
-            setActiveAbility(id as ActiveAbilityId);
-            engineRef.current?.setAbility(id as ActiveAbilityId);
-            setShowCodex(false);
-          }}
-        />
-      )}
-
-      {/* --- LEVEL COMPLETE MODAL --- */}
-      {levelCompleteStats && (
-        <LevelCompleteModal
-          world={activeWorld}
+      {/* Playing or Boss HUD */}
+      {(view === 'playing' || view === 'boss_battle') && (
+        <HUD
           level={activeLevel}
-          timeTaken={levelCompleteStats.timeTaken}
-          starsEarned={levelCompleteStats.starsEarned}
-          collectedCount={levelCompleteStats.collectedCount}
-          totalStars={activeLevel.stars.length}
-          onNextLevel={handleNextLevel}
-          onReplay={handleRestartLevel}
-          onWorldSelect={() => {
-            setLevelCompleteStats(null);
-            setShowLevelSelect(true);
+          hud={hud}
+          dailyMutator={dailyMutator}
+          discoveryBanner={discoveryBanner}
+          onPause={() => {
+            engineRef.current?.setPaused(true);
+            setView('paused');
           }}
-          hasNextLevel={
-            activeWorld.levels.findIndex((l) => l.id === activeLevel.id) < activeWorld.levels.length - 1 ||
-            activeWorld.id < WORLDS.length
-          }
+          onRestart={() => engineRef.current?.restartCurrentLevel()}
+          onTouchMove={(x, z) => engineRef.current?.setTouchMove(x, z)}
+          onTouchJump={(held) => engineRef.current?.setTouchJumpHeld(held)}
+          onTouchAbsorb={() => engineRef.current?.triggerTouchAbsorb()}
+          onTouchSwitch={() => engineRef.current?.triggerTouchSwitch()}
         />
       )}
 
-      {/* --- PAUSE MODAL --- */}
-      {isPaused && (
+      {view === 'boss_battle' && bossStatus && <BossHUD status={bossStatus} />}
+
+      {/* Pause Overlay */}
+      {view === 'paused' && (
         <PauseModal
-          onResume={togglePause}
-          onRestart={handleRestartLevel}
-          onExitToMenu={() => {
-            setIsPaused(false);
-            setCurrentView('menu');
+          levelTitle={bossStatus ? bossStatus.name : activeLevel.title}
+          soundEnabled={progress.soundEnabled}
+          musicEnabled={progress.musicEnabled}
+          onResume={() => {
+            engineRef.current?.setPaused(false);
+            setView(bossStatus ? 'boss_battle' : 'playing');
           }}
-          soundEnabled={soundEnabled}
-          musicEnabled={musicEnabled}
+          onRestart={() => {
+            engineRef.current?.restartCurrentLevel();
+            setView(bossStatus ? 'boss_battle' : 'playing');
+          }}
+          onQuitMenu={handleExitToMenu}
           onToggleSound={handleToggleSound}
           onToggleMusic={handleToggleMusic}
         />
       )}
+
+      {/* Stage Complete Modal */}
+      {view === 'level_complete' && completionInfo && (
+        <LevelCompleteModal
+          level={activeLevel}
+          starsEarned={completionInfo.stars}
+          timeTaken={completionInfo.timeTaken}
+          hasNextLevel={computeHasNextStage()}
+          onNextLevel={handleNextLevel}
+          onRetry={() => {
+            setCompletionInfo(null);
+            engineRef.current?.restartCurrentLevel();
+            setView(bossStatus ? 'boss_battle' : 'playing');
+          }}
+          onExitMenu={handleExitToMenu}
+        />
+      )}
+
+      {/* Sandbox Physics Lab */}
+      {view === 'sandbox' && (
+        <SandboxMode
+          activeAbility={hud.activeAbility}
+          onSelectAbility={(id: ActiveAbilityId) => engineRef.current?.grantAbility(id)}
+          onSelectWeather={(type: WeatherType) => engineRef.current?.forceWeather(type)}
+          onSelectMutator={(mut) => engineRef.current?.setDailyMutator(mut)}
+          onResetSandbox={() => engineRef.current?.restartCurrentLevel()}
+          onExitMenu={handleExitToMenu}
+        />
+      )}
+
+      {/* Endless Runner UI */}
+      {view === 'endless_runner' && (
+        <EndlessRunnerUI
+          distance={endlessStats.distance}
+          score={endlessStats.score}
+          comboMultiplier={endlessStats.combo}
+          highScore={endlessStats.highScore}
+          isGameOver={endlessStats.isGameOver}
+          onRetry={handleStartEndless}
+          onExitMenu={handleExitToMenu}
+        />
+      )}
+
+      {/* Interactive 3D Workshop Editor UI */}
+      {view === 'level_editor' && activeEditor && (
+        <LevelEditorUI
+          editor={activeEditor}
+          onPlaytest={(lvl) => {
+            achievementManager.recordProgress('custom_level_architect', 1);
+            launchLevel(WORLDS[0], lvl, { customPlaytest: true });
+          }}
+          onExitMenu={handleExitToMenu}
+        />
+      )}
+
+      {/* Modals */}
+      {view === 'level_select' && (
+        <LevelSelectModal
+          worlds={WORLDS}
+          progress={progress}
+          onSelectCampaignLevel={(w, l) => launchLevel(w, l)}
+          onSelectBonusTrial={(w, t) => launchLevel(w, t, { trial: true })}
+          onClose={() => setView('menu')}
+        />
+      )}
+
+      {view === 'codex' && (
+        <EvolutionCodex
+          unlockedEvolutions={progress.unlockedEvolutions}
+          onClose={() => setView('menu')}
+        />
+      )}
+
+      {view === 'boss_select' && (
+        <BossBattleModal
+          defeatedBosses={progress.defeatedBosses}
+          onStartBoss={handleStartBoss}
+          onClose={() => setView('menu')}
+        />
+      )}
+
+      {view === 'daily_challenge' && (
+        <DailyChallengeModal
+          worlds={WORLDS}
+          onStartDaily={(w, l, mut) => launchLevel(w, l, { daily: mut })}
+          onClose={() => setView('menu')}
+        />
+      )}
+
+      {view === 'wardrobe' && (
+        <SkinsWardrobe
+          totalStars={progress.totalStars}
+          onCosmeticEquipped={() => {
+            engineRef.current?.refreshCosmetics();
+            achievementManager.recordProgress('wardrobe_stylist', 1);
+          }}
+          onClose={() => setView('menu')}
+        />
+      )}
+
+      {view === 'achievements' && <AchievementsModal onClose={() => setView('menu')} />}
+
+      {view === 'how_to_play' && <HowToPlayModal onClose={() => setView('menu')} />}
+
+      {/* Persistent Achievement Toast */}
+      <AchievementToast />
     </div>
   );
 }
