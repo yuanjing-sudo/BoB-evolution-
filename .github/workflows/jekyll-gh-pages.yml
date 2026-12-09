@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: "pages"
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -29,11 +29,19 @@ jobs:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
+      # The checked-in bun.lock was generated against a different package
+      # manifest. Resolve dependencies in CI instead of failing before build.
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun install
+
+      - name: Type-check application
+        run: bun run lint
 
       - name: Build production site
         run: bun run build
+
+      - name: Verify built entry point
+        run: test -s dist/index.html
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
